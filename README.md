@@ -42,12 +42,12 @@ httpx2 --help
 
 HTTPX2 builds on the well-established usability of `requests`, and gives you:
 
-* A broadly [requests-compatible API](https://pydantic.dev/docs/httpx2/guides/compatibility/).
+* A broadly [requests-compatible API](https://medecau.github.io/httpx/guide/compatibility.html).
 * An integrated command-line client.
-* HTTP/1.1 [and HTTP/2 support](https://pydantic.dev/docs/httpx2/guides/http2/).
-* Standard synchronous interface, but with [async support if you need it](https://pydantic.dev/docs/httpx2/guides/async/).
-* [WebSocket support](https://pydantic.dev/docs/httpx2/guides/websockets/).
-* Ability to make requests directly to [WSGI applications](https://pydantic.dev/docs/httpx2/advanced/transports/#wsgi-transport) or [ASGI applications](https://pydantic.dev/docs/httpx2/advanced/transports/#asgi-transport).
+* HTTP/1.1 [and HTTP/2 support](https://medecau.github.io/httpx/guide/http2.html).
+* Standard synchronous interface, but with [async support if you need it](https://medecau.github.io/httpx/guide/async.html).
+* [WebSocket support](https://medecau.github.io/httpx/guide/websockets.html).
+* Ability to make requests directly to [WSGI applications](https://medecau.github.io/httpx/guide/advanced/transports.html#wsgi-transport) or [ASGI applications](https://medecau.github.io/httpx/guide/advanced/transports.html#asgi-transport).
 * Strict timeouts everywhere.
 * Fully type annotated.
 * 100% test coverage.
@@ -99,19 +99,19 @@ Releases are git tags with date-based versions ([CalVer](https://calver.org/)) i
 
 ## Documentation
 
-The upstream documentation applies to this fork, except for installation. It is available at [https://pydantic.dev/docs/httpx2/](https://pydantic.dev/docs/httpx2/).
+Project documentation is available at [https://medecau.github.io/httpx/](https://medecau.github.io/httpx/).
 
-For a run-through of all the basics, head over to the [QuickStart](https://pydantic.dev/docs/httpx2/get-started/quickstart/).
+For a run-through of all the basics, head over to the [QuickStart](https://medecau.github.io/httpx/guide/quickstart.html).
 
-For more advanced topics, see the [Advanced Usage](https://pydantic.dev/docs/httpx2/advanced/clients/) section, the [async support](https://pydantic.dev/docs/httpx2/guides/async/) section, the [HTTP/2](https://pydantic.dev/docs/httpx2/guides/http2/) section, or the [WebSockets](https://pydantic.dev/docs/httpx2/guides/websockets/) section.
+For more advanced topics, see the [Advanced Usage](https://medecau.github.io/httpx/guide/advanced/clients.html) section, the [async support](https://medecau.github.io/httpx/guide/async.html) section, the [HTTP/2](https://medecau.github.io/httpx/guide/http2.html) section, or the [WebSockets](https://medecau.github.io/httpx/guide/websockets.html) section.
 
-The [Developer Interface](https://pydantic.dev/docs/httpx2/api/api/) provides a comprehensive API reference.
+The [API reference](https://medecau.github.io/httpx/httpx2.html#api) covers every public name.
 
-To find out about tools that integrate with HTTPX, see [Third Party Packages](https://pydantic.dev/docs/httpx2/community/third_party_packages/).
+To find out about tools that integrate with HTTPX, see [Third Party Packages](https://medecau.github.io/httpx/guide/third_party_packages.html).
 
 ## Contribute
 
-See the [Contributing Guide](https://github.com/medecau/httpx/blob/main/docs/contributing.md).
+See the [Contributing Guide](https://medecau.github.io/httpx/guide/contributing.html).
 
 ## Dependencies
 

@@ -81,6 +81,7 @@ httpx2 = "httpx2._main:main"
 
 [project.urls]
 Changelog = "https://github.com/medecau/httpx/blob/main/src/httpx2/CHANGELOG.md"
+Documentation = "https://medecau.github.io/httpx/"
 Homepage = "https://github.com/medecau/httpx"
 Source = "https://github.com/medecau/httpx"
 

@@ -53,6 +53,7 @@ asyncio = ["anyio>=4.5.0,<5.0"]
 
 [project.urls]
 Changelog = "https://github.com/medecau/httpx/blob/main/src/httpcore2/CHANGELOG.md"
+Documentation = "https://medecau.github.io/httpx/httpcore2.html"
 Homepage = "https://github.com/medecau/httpx"
 Source = "https://github.com/medecau/httpx/blob/main/src/httpcore2"
 

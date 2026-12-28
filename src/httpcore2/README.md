@@ -64,7 +64,7 @@ http = httpcore2.ConnectionPool()
 response = http.request("GET", "https://www.example.com/")
 ```
 
-Once you're ready to get going, [head over to the documentation](https://github.com/medecau/httpx/tree/main/src/httpcore2/docs).
+Once you're ready to get going, [head over to the documentation](https://medecau.github.io/httpx/guide/httpcore2/quickstart.html).
 
 ## Motivation
 

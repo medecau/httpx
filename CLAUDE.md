@@ -43,7 +43,7 @@ When the code, a preference, or the direction of the project changes, update eve
 - Rewrite or remove outdated text instead of adding a correction next to it.
 - If a file has to stay outdated for now, tell the user and note it here.
 
-Some references to upstream are correct and should stay: `authors` and the `LICENSE.md` files, issue and pull request links in changelogs, tests, and `benchmark/README.md`, the README links to the upstream documentation site, and the `pip install httpx2` example for library authors in `docs/migration.md`.
+Some references to upstream are correct and should stay: `authors` and the `LICENSE.md` files, issue and pull request links in changelogs, tests, and `benchmark/README.md`, and the `pip install httpx2` example for library authors in `docs/migration.md`.
 
 ## Commands
 
