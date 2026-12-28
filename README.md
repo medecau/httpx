@@ -2,28 +2,22 @@
 
 <p align="center"><em>A next-generation HTTP client for Python.</em></p>
 
-<p align="center">
-<a href="https://github.com/pydantic/httpx2/actions"><img src="https://github.com/pydantic/httpx2/workflows/Test%20Suite/badge.svg" alt="Test Suite"></a>
-<a href="https://pypi.org/project/httpx2/"><img src="https://badge.fury.io/py/httpx2.svg" alt="Package version"></a>
-<a href="https://pydantic.dev/docs/logfire/join-slack/"><img src="https://img.shields.io/badge/Slack-Join%20Slack-4A154B?logo=slack" alt="Join Slack"></a>
-</p>
-
 HTTPX2 is a fully featured HTTP client library for Python. It includes **an integrated command line client**, has support for both **HTTP/1.1 and HTTP/2**, supports **WebSockets**, and provides both **sync and async APIs**.
 
 > [!NOTE]
-> HTTPX2 is a continuation of the wonderful work started by [@lovelydinosaur](https://github.com/lovelydinosaur) and the broader HTTPX community. We're enormously grateful for everything that has gone into HTTPX over the years - it has been a foundational piece of the modern Python ecosystem, and this project would not exist without it.
+> This is an independent fork of [pydantic/httpx2](https://github.com/pydantic/httpx2), maintained for use as a dependency in other packages. It is not published to PyPI: `pip install httpx2` installs the upstream package.
 >
-> With HTTPX itself seeing limited activity recently, Pydantic is picking up stewardship under the HTTPX2 name so that users have a reliably maintained path forward - including timely security updates for a library that sits in the critical path of so many production systems. Our aim is to honour the original project's design, keep it stable for everyone relying on it, and continue evolving it carefully. Thank you to [@lovelydinosaur](https://github.com/lovelydinosaur) and every past contributor for laying such a strong foundation. 💙
+> HTTPX2 is Pydantic's continuation of [HTTPX](https://github.com/encode/httpx), started by [@lovelydinosaur](https://github.com/lovelydinosaur) and the HTTPX community. This fork exists thanks to the work of all of them.
+
+## About this fork
+
+Upstream changes are reviewed before they are pulled in, and most are expected to be. Changes that mainly serve Pydantic's business interests, such as promoting or favouring its commercial products, are left out because they do not benefit a general-purpose HTTP package.
+
+The package names, import names, and API are the same as upstream.
 
 ---
 
-Install HTTPX2 using pip:
-
-```shell
-pip install httpx2
-```
-
-Now, let's get started:
+[Install this fork](#installation), then get started:
 
 ```pycon
 >>> import httpx2
@@ -41,7 +35,8 @@ Now, let's get started:
 Or, using the command-line client.
 
 ```shell
-pip install 'httpx2[cli]'  # The command line client is an optional dependency.
+# The command line client is an optional dependency.
+uv pip install 'httpx2[cli] @ git+https://github.com/medecau/httpx#subdirectory=src/httpx2'
 ```
 
 Which now allows us to use HTTPX2 directly from the command-line:
@@ -84,21 +79,32 @@ Plus all the standard features of `requests`...
 
 ## Installation
 
-Install with pip:
+The repository contains two packages, `httpx2` and `httpcore2`, and each `httpx2` build requires the `httpcore2` build from the same commit. Declare both, from the same revision.
 
-```shell
-pip install httpx2
+With uv, in the `pyproject.toml` of the package that depends on them:
+
+```toml
+[project]
+dependencies = ["httpx2", "httpcore2"]
+
+[tool.uv.sources]
+httpx2 = { git = "https://github.com/medecau/httpx", subdirectory = "src/httpx2" }
+httpcore2 = { git = "https://github.com/medecau/httpx", subdirectory = "src/httpcore2" }
 ```
 
-Or, to include the optional HTTP/2 support, use:
+With pip:
 
 ```shell
-pip install httpx2[http2]
+pip install \
+  'httpcore2 @ git+https://github.com/medecau/httpx#subdirectory=src/httpcore2' \
+  'httpx2 @ git+https://github.com/medecau/httpx#subdirectory=src/httpx2'
 ```
+
+For optional features, add the extra to `httpx2`, for example `httpx2[http2]`.
 
 ## Documentation
 
-Project documentation is available at [https://pydantic.dev/docs/httpx2/](https://pydantic.dev/docs/httpx2/).
+The upstream documentation applies to this fork, except for installation. It is available at [https://pydantic.dev/docs/httpx2/](https://pydantic.dev/docs/httpx2/).
 
 For a run-through of all the basics, head over to the [QuickStart](https://pydantic.dev/docs/httpx2/get-started/quickstart/).
 
@@ -108,31 +114,9 @@ The [Developer Interface](https://pydantic.dev/docs/httpx2/api/api/) provides a 
 
 To find out about tools that integrate with HTTPX, see [Third Party Packages](https://pydantic.dev/docs/httpx2/community/third_party_packages/).
 
-## Observability with Pydantic Logfire
-
-Install Logfire with HTTPX instrumentation support:
-
-```shell
-pip install 'logfire[httpx]'
-```
-
-HTTPX2 works out of the box with [Pydantic Logfire](https://pydantic.dev/logfire), our observability platform built on OpenTelemetry. One line instruments every request, giving you traces, timings, and status codes with no other changes:
-
-```python
-import logfire
-import httpx2
-
-logfire.configure()
-logfire.instrument_httpx()
-
-httpx2.get("https://pydantic.dev/")
-```
-
-This works the same way for explicit `httpx2.Client()` and `httpx2.AsyncClient()` instances, and you can scope instrumentation to a single client by passing it in: `logfire.instrument_httpx(client)`. Pass `capture_all=True` to also record headers and bodies. See the [Logfire HTTPX docs](https://logfire.pydantic.dev/docs/integrations/http-clients/httpx/) for the full set of options.
-
 ## Contribute
 
-If you want to contribute with HTTPX2 check out the [Contributing Guide](https://pydantic.dev/docs/httpx2/community/contributing/) to learn how to start.
+To contribute to HTTPX2 itself, see the upstream [Contributing Guide](https://pydantic.dev/docs/httpx2/community/contributing/).
 
 ## Dependencies
 

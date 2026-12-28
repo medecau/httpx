@@ -1,0 +1,111 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+@AGENTS.md
+
+## Overview
+
+This is an independent fork of `pydantic/httpx2`, Pydantic's continuation of HTTPX. It is maintained for use as a dependency in other packages. The repository is a uv workspace with two packages that must always come from the same commit:
+
+- `src/httpx2`: the client (`Client`/`AsyncClient`, models, auth, redirects, decoding, SSE, WebSockets, CLI).
+- `src/httpcore2`: the transport underneath it (connection pool, HTTP/1.1, HTTP/2, proxies, network backends).
+
+Read `THREAT_MODEL.md` before changing TLS, redirects, proxies, request framing, decoding, HTTP/2, or pool limits and timeouts. It defines which guarantees must hold and what is out of scope.
+
+## Fork policy
+
+- Pull upstream changes that are of interest; most are. Review each one instead of syncing blindly.
+- Leave out changes that serve Pydantic's business interests, such as promoting its products, preferring them over alternatives, or tying the package to its services. They do not benefit a generic HTTP package. Judge a change by what it does, not by who wrote it.
+- If a change mixes both, or it is unclear which side it falls on, ask the user.
+- Keep the package names, import names, and public API compatible with upstream. Keep the copyright notices in the `LICENSE.md` files.
+
+To list upstream commits that are not in the fork (add the remote once with `git remote add upstream https://github.com/pydantic/httpx2.git`):
+
+```shell
+git fetch upstream main
+git log --oneline main..upstream/main
+```
+
+`README.md` describes the fork, so keep its fork notice and installation section when upstream edits conflict with them. `docs/`, `.github/`, `redirects/`, and `wrangler.toml` still describe or serve the upstream project.
+
+Dependents install from git and must declare both `httpx2` and `httpcore2`, because `httpx2` pins the exact `httpcore2` version built from the same commit. Versions come from git tags. The fork has none, so builds are versioned `0.0.1.devN+<sha>` and do not satisfy a requirement such as `httpx2>=2`.
+
+## Commands
+
+```shell
+scripts/install      # uv sync --frozen
+scripts/lint         # format, autofix, then regenerate the httpcore2 sync code
+scripts/check        # read-only: lockfile, ruff, strict mypy, unasync check
+scripts/test         # final gate: scripts/check, full test suite, 100% coverage
+scripts/build        # build both packages and the docs
+scripts/docs         # serve the docs locally (Zensical, reading mkdocs.yml)
+
+uv run pytest tests/httpx2/test_multipart.py                                    # one file
+uv run pytest tests/httpcore2/_async/test_http11.py::test_http11_connection     # one test
+uv run pytest -m "not network"                                                  # skip tests needing outbound network
+```
+
+- Use `uv run pytest <path>` while iterating. `scripts/test <path>` always fails locally, because it applies the 100% coverage gate to the subset.
+- `scripts/lint` covers only the two packages, their tests, and `benchmark/`, but `scripts/check` runs ruff on the whole repository. After editing `scripts/` or `tests/test_benchmark*.py`, run `uv run ruff format` and `uv run ruff check --fix`.
+- `tests/test_benchmark*.py` are CodSpeed tests that also run in the normal suite.
+
+## Sync and async code
+
+The two packages handle this in opposite ways.
+
+**httpcore2 is generated.** `scripts/unasync.py` writes `src/httpcore2/httpcore2/_sync/` and `tests/httpcore2/_sync/` from their `_async/` siblings. Edit only `_async/`, run `scripts/lint`, and commit both trees. The script applies regexes to one line at a time, which constrains `_async/` code:
+
+- `await (expr)` and names missing from `SUBS` (such as `aclosing`) pass through untranslated. unasync reports nothing; the error appears later, usually from mypy on `_sync/` in `scripts/check`.
+- Async tests must be module-level functions: an indented `@pytest.mark.anyio` is not removed.
+- Every `SUBS` pattern must match somewhere, so removing the last use of one means removing its entry.
+- Renaming or deleting an `_async/` file leaves a stale `_sync/` file that `--check` does not report.
+- Code that has to differ between sync and async goes in hand-written pairs outside these trees: `_synchronization.py`, `_backends/`, `_utils.py`. Async-only tests go in `tests/httpcore2/test_cancellations.py`.
+
+**httpx2 is written by hand twice.** `BaseClient` holds the shared logic that does no I/O (merging, redirects, auth selection). Most code that does I/O exists as a pair: `Client`/`AsyncClient`, `read`/`aread`, `HTTPTransport`/`AsyncHTTPTransport`, `WebSocketSession`/`AsyncWebSocketSession`. No tool detects drift, so apply each fix to both halves and test both. `ASGITransport` is async only, `WSGITransport` is sync only, and `MockTransport` serves both.
+
+Some differences between the halves are deliberate, so check the comments and `git log` before "fixing" one. `Response.aiter_bytes()` reads the stream directly instead of calling `aiter_raw()`, and `aiter_lines()` skips `aiter_text()`, because closing nested async generators races with asyncio finalization. `Response.aclose()` can be retried after a failure or cancellation; `close()` cannot.
+
+## Request path
+
+1. `Client.request()` calls `build_request()`, which merges client defaults and stores the timeout in `request.extensions["timeout"]`, then `send()`.
+2. `send()` nests `_send_handling_auth` > `_send_handling_redirects` > `_send_single_request`. Event hooks run once per network hop. An auth flow sees only the final response of a redirect chain.
+3. `_transport_for_url()` picks a mount or the default transport. Proxies, including those from environment variables, are mounts.
+4. `HTTPTransport` converts the request to `httpcore2.Request` and passes it to a `ConnectionPool`, `HTTPProxy`, or `SOCKSProxy`.
+5. The pool assigns an `HTTPConnection` (or a forward, tunnel, or SOCKS connection behind a proxy), which connects lazily. It then uses `HTTP2Connection` if ALPN selects `h2` or if `http2=True, http1=False`, and `HTTP11Connection` otherwise. That choice is repeated in `connection.py`, `http_proxy.py`, and `socks_proxy.py`.
+6. The response body is a chain of stream wrappers. Closing the response is what releases the pool slot; exhausting the raw `httpcore2` stream is not enough.
+
+`extensions` is the only side channel between the packages. Requests carry `timeout`, `trace`, `sni_hostname`, and `target`; responses carry `http_version` and `network_stream`, among others. WebSockets over the network use the normal transport: `client.websocket()` sends a streaming `GET`, requires a 101, and runs `wsproto` over `network_stream`. For in-process ASGI apps, `httpx2.websockets.ASGIWebSocketTransport` supplies a fake `network_stream`. The CLI (`_main.py`) matches `httpcore2` trace event names literally.
+
+## Invariants
+
+- **Pool state** (`_connections`, `_requests`) changes only inside `with self._optional_thread_lock`, which is a no-op in async. Never `await` inside that block. `_assign_requests_to_connections()` therefore does no I/O and returns the connections for the caller to close after leaving the lock.
+- **Cancellation**: clean up in `except BaseException` or `finally`, with awaited cleanup inside `with AsyncShieldCancellation():`. AnyIO shields do not stop a native asyncio `Task.cancel()`, so state that must be released goes in a `finally`.
+- **`ConnectionNotAvailable`** is control flow, not an error: the pool catches it and assigns the request again.
+- **Proxy connections** are created in two places that must change together: `ConnectionPool.create_connection()` and the overrides in `HTTPProxy`/`SOCKSProxy`. `httpx2` uses only the overrides.
+- **Lazy imports**: `import httpx2` must not import `httpcore2` (not installed on Emscripten), `anyio`, `h2`, `socksio`, `wsproto`, or the CLI dependencies. Import them inside functions or under `TYPE_CHECKING`. Decoder packages are the exception: `_decoders.py` tries them at import time, because the default `Accept-Encoding` header is built from `SUPPORTED_DECODERS`. The existing `httpcore2` test misses regressions in submodules, so check with `uv run python -c "import sys, httpx2; assert 'httpcore2' not in sys.modules"`.
+- **Decoders** yield pieces of at most `MAX_DECODE_CHUNK_SIZE`, whatever the input size, and raise `DecodingError` for bad or truncated input. The peak-memory test covers only gzip and deflate, so add a case for a new decoder. Registering one also changes the default `Accept-Encoding` header.
+
+## Public API changes
+
+- **httpx2**: add the name to its module's `__all__` and to `httpx2/__init__.py`; a test requires an exact match. WebSocket names are exported only from `httpx2/websockets/__init__.py`, which needs `wsproto`. `httpx2/__init__.py` sets `__module__` on every export, so exporting a plain constant or a type alias breaks `import httpx2`. Members listed explicitly in `docs/api.md` need updating too.
+- **httpcore2**: import the name in `httpcore2/__init__.py`, add it to `__all__` there, and set `Name.__module__ = "httpcore2"` at the bottom of the defining module. No test notices a missing export.
+- **A new httpcore2 exception** needs an httpx2 exception of the same name and an entry in `_load_httpcore_exceptions()` in `_transports/default.py`. Tests check the name but not the entry.
+- **A new client option that reaches the pool** is forwarded by hand at every layer, for sync and async: `_init_transport` and `_init_proxy_transport`, the three pool calls in `HTTPTransport`, the `HTTPProxy`/`SOCKSProxy` constructors, and each `create_connection()`. Nothing fails if the proxy path is missed, so test the option with `proxy=` too. On Emscripten, `HTTPTransport` comes from the external `httpx2-jsfetch` package and rejects unknown keywords, so pass a new option only when it is set. CI does not test Emscripten.
+
+## Tests
+
+- Coverage must be 100% on each Python version in CI (3.11 to 3.15), and the test code itself is measured. The generated `src/httpcore2/httpcore2/_sync/` is not.
+- Every warning is an error, including `ResourceWarning`, so close clients, pools, and streams.
+- Mark async tests with `@pytest.mark.anyio`, which runs them on asyncio and trio. Use `@pytest.mark.trio` only for `httpcore2` tests that need a nursery through `import trio as concurrency`, which unasync replaces with a thread-based version.
+- In `tests/httpx2`, most client tests use `httpx2.MockTransport`. Tests that need real network I/O use the `server` fixture (uvicorn in a thread), and WebSocket tests use `server_factory`. `tests/httpcore2` mostly feeds byte lists to `AsyncMockBackend`, where each item is the result of one `read()`.
+- Unset lowercase `http_proxy`, `https_proxy`, `all_proxy`, and `no_proxy` before running `tests/httpx2`: `clean_environ` strips only the uppercase names.
+
+## Changelog and releases
+
+These are upstream's conventions. Upstream owns the `httpx2` and `httpcore2` names on PyPI, so the fork does not publish there.
+
+- User-facing changes go under `## Unreleased` in the changelog of the package whose source changed (`src/httpx2/CHANGELOG.md` or `src/httpcore2/CHANGELOG.md`), with a link to the PR. Docs, tests, and tooling are left out.
+- A "Prepare version X.Y.Z" PR edits only the two changelogs; the git tag sets the version.
+- Pushing any git tag triggers `publish.yml`, which tries to upload both packages to PyPI. Do not push tags to the fork while that workflow can run.
+- Workflow actions are pinned in the generated `.github/workflows/actions.lock`. After changing a `uses:` line, run `gh actions-lock`.
