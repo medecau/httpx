@@ -77,7 +77,7 @@ May include values for `'connect'`, `'read'`, `'write'`, or `'pool'`.
 For example:
 
 ```python
-# Timeout if a connection takes more than 5 seconds to established, or if
+# Timeout if a connection takes more than 5 seconds to be established, or if
 # we are blocked waiting on the connection pool for more than 10 seconds.
 r = httpcore2.request(
     "GET",
@@ -98,9 +98,9 @@ def log(event_name, info):
     print(event_name, info)
 
 r = httpcore2.request("GET", "https://www.example.com/", extensions={"trace": log})
-# connection.connect_tcp.started {'host': 'www.example.com', 'port': 443, 'local_address': None, 'timeout': None}
+# connection.connect_tcp.started {'host': 'www.example.com', 'port': 443, 'local_address': None, 'timeout': None, 'socket_options': None}
 # connection.connect_tcp.complete {'return_value': <httpcore2._backends.sync.SyncStream object at 0x1093f94d0>}
-# connection.start_tls.started {'ssl_context': <ssl.SSLContext object at 0x1093ee750>, 'server_hostname': b'www.example.com', 'timeout': None}
+# connection.start_tls.started {'ssl_context': <ssl.SSLContext object at 0x1093ee750>, 'server_hostname': 'www.example.com', 'timeout': None}
 # connection.start_tls.complete {'return_value': <httpcore2._backends.sync.SyncStream object at 0x1093f9450>}
 # http11.send_request_headers.started {'request': <Request [b'GET']>}
 # http11.send_request_headers.complete {'return_value': None}
@@ -129,12 +129,24 @@ The following event types are currently exposed...
 * `"connection.connect_tcp"`
 * `"connection.connect_unix_socket"`
 * `"connection.start_tls"`
+* `"connection.retry"`
+
+**Establishing a tunnel through an HTTP proxy**
+
+* `"proxy.start_tls"`
+
+**Establishing the connection through a SOCKS proxy**
+
+* `"socks.connect_tcp"`
+* `"socks.setup_socks5_connection"`
+* `"socks.start_tls"`
+* `"socks.retry"`
 
 **HTTP/1.1 events**
 
 * `"http11.send_request_headers"`
 * `"http11.send_request_body"`
-* `"http11.receive_response"`
+* `"http11.receive_response_headers"`
 * `"http11.receive_response_body"`
 * `"http11.response_closed"`
 
@@ -144,6 +156,7 @@ The following event types are currently exposed...
 * `"http2.send_request_headers"`
 * `"http2.send_request_body"`
 * `"http2.receive_response_headers"`
+* `"http2.receive_remote_settings"`
 * `"http2.receive_response_body"`
 * `"http2.response_closed"`
 
@@ -170,7 +183,7 @@ response = httpcore2.request(
 
 The target that is used as [the HTTP target instead of the URL path](https://datatracker.ietf.org/doc/html/rfc2616#section-5.1.2).
 
-This enables support constructing requests that would otherwise be unsupported. In particular...
+This enables support for constructing requests that would otherwise be unsupported. In particular...
 
 * Forward proxy requests using an absolute URI.
 * Tunneling proxy requests using `CONNECT` with hostname as the target.
@@ -179,6 +192,7 @@ This enables support constructing requests that would otherwise be unsupported. 
 For example:
 
 ```python
+headers = {"Host": "www.encode.io:443"}
 extensions = {"target": b"www.encode.io:443"}
 response = httpcore2.request(
     "CONNECT",
@@ -235,24 +249,29 @@ A proxy CONNECT request using the network stream:
 #
 # This will establish a connection to 127.0.0.1:8080, and then send the following...
 #
-# CONNECT http://www.example.com HTTP/1.1
+# CONNECT www.example.com:443 HTTP/1.1
+# Host: www.example.com:443
 url = "http://127.0.0.1:8080"
-extensions = {"target": "http://www.example.com"}
-with httpcore2.stream("CONNECT", url, extensions=extensions) as response:
+headers = {"Host": "www.example.com:443"}
+extensions = {"target": "www.example.com:443"}
+with httpcore2.stream("CONNECT", url, headers=headers, extensions=extensions) as response:
     network_stream = response.extensions["network_stream"]
 
     # Upgrade to an SSL stream...
     network_stream = network_stream.start_tls(
         ssl_context=httpcore2.default_ssl_context(),
-        hostname=b"www.example.com",
+        server_hostname="www.example.com",
     )
 
     # Manually send an HTTP request over the network stream, and read the response...
     #
     # For a more complete example see the httpcore2 `TunnelHTTPConnection` implementation.
-    network_stream.write(b"GET / HTTP/1.1\r\nHost: example.com\r\n\r\n")
-    data = network_stream.read()
+    network_stream.write(b"GET / HTTP/1.1\r\nHost: www.example.com\r\n\r\n")
+    data = network_stream.read(max_bytes=4096)
     print(data)
+
+    # Closing the response does not close the upgraded stream.
+    network_stream.close()
 ```
 
 ##### `Upgrade` requests
@@ -278,16 +297,16 @@ with httpcore2.stream("GET", url, headers=headers) as response:
         raise Exception("Failed to upgrade to websockets", response)
 
     # Get the raw network stream.
-    network_steam = response.extensions["network_stream"]
+    network_stream = response.extensions["network_stream"]
 
     # Write a WebSocket text frame to the stream.
     ws_connection = wsproto.Connection(wsproto.ConnectionType.CLIENT)
     message = wsproto.events.TextMessage("hello, world!")
     outgoing_data = ws_connection.send(message)
-    network_steam.write(outgoing_data)
+    network_stream.write(outgoing_data)
 
     # Wait for a response.
-    incoming_data = network_steam.read(max_bytes=4096)
+    incoming_data = network_stream.read(max_bytes=4096)
     ws_connection.receive_data(incoming_data)
     for event in ws_connection.events():
         if isinstance(event, wsproto.events.TextMessage):
@@ -296,24 +315,24 @@ with httpcore2.stream("GET", url, headers=headers) as response:
     # Write a WebSocket close to the stream.
     message = wsproto.events.CloseConnection(code=1000)
     outgoing_data = ws_connection.send(message)
-    network_steam.write(outgoing_data)
+    network_stream.write(outgoing_data)
 ```
 
 ##### Extra network information
 
-The network stream abstraction also allows access to various low-level information that may be exposed by the underlying socket:
+The network stream abstraction also allows access to various low-level information that may be exposed by the underlying socket, as long as the underlying connection is still open:
 
 ```python
-response = httpcore2.request("GET", "https://www.example.com")
-network_stream = response.extensions["network_stream"]
+with httpcore2.stream("GET", "https://www.example.com") as response:
+    network_stream = response.extensions["network_stream"]
 
-client_addr = network_stream.get_extra_info("client_addr")
-server_addr = network_stream.get_extra_info("server_addr")
-print("Client address", client_addr)
-print("Server address", server_addr)
+    client_addr = network_stream.get_extra_info("client_addr")
+    server_addr = network_stream.get_extra_info("server_addr")
+    print("Client address", client_addr)
+    print("Server address", server_addr)
 ```
 
-The socket SSL information is also available through this interface, although you need to ensure that the underlying connection is still open, in order to access it...
+The socket SSL information is also available through this interface...
 
 ```python
 with httpcore2.stream("GET", "https://www.example.com") as response:

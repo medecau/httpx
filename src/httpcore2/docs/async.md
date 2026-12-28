@@ -1,6 +1,6 @@
 # Async Support
 
-HTTPX offers a standard synchronous API by default, but also gives you the option of an async client if you need it.
+`httpcore2` offers a standard synchronous API by default, but also gives you the option of an async client if you need it.
 
 Async is a concurrency model that is far more efficient than multi-threading, and can provide significant performance benefits and enable the use of long-lived network connections such as WebSockets.
 
@@ -26,7 +26,7 @@ We highly recommend `trio` for async support. The `trio` project [pioneered the 
 
 ## API differences
 
-When using async support, you need make sure to use an async connection pool class:
+When using async support, you need to make sure to use an async connection pool class:
 
 ```python
 # The async variation of `httpcore2.ConnectionPool`
@@ -99,13 +99,11 @@ finally:
     await http.aclose()
 ```
 
-This is a little different to the threaded context, where it's okay to simply instantiate a globally available connection pool, and then allow Python's garbage collection to deal with closing any connections in the pool, once the `__del__` method is called.
-
-The reason for this difference is that asynchronous code is not able to run within the context of the synchronous `__del__` method, so there is no way for connections to be automatically closed at the point of garbage collection. This can lead to unterminated TCP connections still remaining after the Python interpreter quits.
+The pool does not close itself when it is garbage collected. As with the sync version, Python then closes any sockets that are still open, and emits a `ResourceWarning`.
 
 ## Supported environments
 
-HTTPX supports either `asyncio` or `trio` as an async environment.
+`httpcore2` supports either `asyncio` or `trio` as an async environment.
 
 It will auto-detect which of those two to use as the backend for socket operations and concurrency primitives.
 
@@ -143,7 +141,7 @@ asyncio.run(main())
 
 ### Trio
 
-Trio is [an alternative async library](https://trio.readthedocs.io/en/stable/), designed around the [the principles of structured concurrency](https://en.wikipedia.org/wiki/Structured_concurrency).
+Trio is [an alternative async library](https://trio.readthedocs.io/en/stable/), designed around [the principles of structured concurrency](https://en.wikipedia.org/wiki/Structured_concurrency).
 
 ```python
 import httpcore2
@@ -175,7 +173,7 @@ trio.run(main)
 
 AnyIO is an [asynchronous networking and concurrency library](https://anyio.readthedocs.io/) that works on top of either asyncio or trio. It blends in with native libraries of your chosen backend (defaults to asyncio).
 
-The `anyio` library is designed around the [the principles of structured concurrency](https://en.wikipedia.org/wiki/Structured_concurrency), and brings many of the same correctness and usability benefits that Trio provides, while interoperating with existing `asyncio` libraries.
+The `anyio` library is designed around [the principles of structured concurrency](https://en.wikipedia.org/wiki/Structured_concurrency), and brings many of the same correctness and usability benefits that Trio provides, while interoperating with existing `asyncio` libraries.
 
 ```python
 import httpcore2

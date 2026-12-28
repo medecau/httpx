@@ -126,7 +126,7 @@ For instance:
 >>> import httpx2
 >>> transport = httpx2.AsyncHTTPTransport(retries=1)
 >>> async with httpx2.AsyncClient(transport=transport) as client:
->>>     ...
+...     ...
 ```
 
 ## Supported async environments
@@ -156,7 +156,7 @@ asyncio.run(main())
 ### [Trio](https://github.com/python-trio/trio)
 
 Trio is [an alternative async library](https://trio.readthedocs.io/en/stable/),
-designed around the [the principles of structured concurrency](https://en.wikipedia.org/wiki/Structured_concurrency).
+designed around [the principles of structured concurrency](https://en.wikipedia.org/wiki/Structured_concurrency).
 
 ```python
 import httpx2

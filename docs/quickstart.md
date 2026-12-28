@@ -43,7 +43,7 @@ resulting URL that was used to make the request:
 
 ```pycon
 >>> r.url
-URL('https://httpbin.org/get?key2=value2&key1=value1')
+URL('https://httpbin.org/get?key1=value1&key2=value2')
 ```
 
 You can also pass a list of items as a value:
@@ -69,21 +69,21 @@ You can inspect what encoding will be used to decode the response.
 
 ```pycon
 >>> r.encoding
-'UTF-8'
+'utf-8'
 ```
 
 In some cases the response may not contain an explicit encoding, in which case HTTPX
-will attempt to automatically determine an encoding to use.
+uses `utf-8`, or the `default_encoding` that is set on the client.
 
 ```pycon
 >>> r.encoding
-None
+'utf-8'
 >>> r.text
 '<!doctype html>\n<html>\n<head>\n<title>Example Domain</title>...'
 ```
 
 If you need to override the standard behaviour and explicitly set the encoding to
-use, then you can do that too.
+use, then you can do that too, as long as `r.text` has not been accessed yet.
 
 ```pycon
 >>> r.encoding = 'ISO-8859-1'
@@ -99,7 +99,7 @@ b'<!doctype html>\n<html>\n<head>\n<title>Example Domain</title>...'
 ```
 
 Any `gzip` and `deflate` HTTP response encodings will automatically
-be decoded for you. If `brotlipy` is installed, then the `brotli` response
+be decoded for you. If `brotli` or `brotlicffi` is installed, then the `brotli` response
 encoding will be supported. The `zstd` response encoding is supported
 on Python 3.14+ via the stdlib [`compression.zstd`][] module when it is
 available; on Python 3.13 and below it requires the `backports.zstd` package.
@@ -119,7 +119,7 @@ Often Web API responses will be encoded as JSON.
 ```pycon
 >>> r = httpx2.get('https://api.github.com/events')
 >>> r.json()
-[{u'repository': {u'open_issues': 0, u'url': 'https://github.com/...' ...  }}]
+[{'repository': {'open_issues': 0, 'url': 'https://github.com/...' ...  }}]
 ```
 
 ## Custom Headers
@@ -298,6 +298,7 @@ Any successful response codes will return the `Response` instance rather than ra
 
 ```pycon
 >>> r.raise_for_status()
+<Response [200 OK]>
 ```
 
 The method returns the response instance, allowing you to use it inline. For example:
@@ -366,7 +367,7 @@ Or stream the text, on a line-by-line basis...
 ...         print(line)
 ```
 
-HTTPX will use universal line endings, normalising all cases to `\n`.
+HTTPX splits the text at the same line boundaries as `str.splitlines()`, and returns each line without its line ending.
 
 A line is buffered until its line ending arrives. By default, `iter_lines()` caps a single line at 1,048,576 characters and raises `DecodingError` once a line exceeds the limit. Pass `max_line_length` to change the cap:
 

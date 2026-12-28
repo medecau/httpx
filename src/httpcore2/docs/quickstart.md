@@ -126,7 +126,7 @@ Here's a more complete example that demonstrates downloading a response:
 ```python
 import httpcore2
 
-with httpcore2.stream('GET', 'https://speed.hetzner.de/100MB.bin') as response:
+with httpcore2.stream('GET', 'https://fsn1-speed.hetzner.com/100MB.bin') as response:
     with open("download.bin", "wb") as output_file:
         for chunk in response.iter_stream():
             output_file.write(chunk)

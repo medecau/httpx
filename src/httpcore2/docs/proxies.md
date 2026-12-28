@@ -9,7 +9,7 @@ import httpcore2
 
 proxy = httpcore2.Proxy("http://127.0.0.1:8080/")
 pool = httpcore2.ConnectionPool(proxy=proxy)
-r = proxy.request("GET", "https://www.example.com/")
+r = pool.request("GET", "https://www.example.com/")
 
 print(r)
 # <Response [200]>
@@ -31,7 +31,8 @@ Proxy authentication can be included in the initial configuration:
 ```python
 import httpcore2
 
-# A `Proxy-Authorization` header will be included on the initial proxy connection.
+# A `Proxy-Authorization` header will be included on every forwarded request,
+# or on the initial `CONNECT` request when tunnelling.
 proxy = httpcore2.Proxy(
     url="http://127.0.0.1:8080/",
     auth=("<username>", "<password>")
@@ -82,7 +83,7 @@ pool = httpcore2.ConnectionPool(proxy=proxy)
 
 ## HTTP Versions
 
-If you use proxies, keep in mind that the `httpcore2` package only supports proxies to HTTP/1.1 servers.
+The `httpcore2` package always uses HTTP/1.1 to communicate with an HTTP proxy. Forwarded requests are therefore sent using HTTP/1.1, while tunnelled requests can use HTTP/2 if the connection pool is created with `http2=True` and the destination server supports it.
 
 ## SOCKS proxy support
 
@@ -94,7 +95,7 @@ Make sure to install the optional dependency:
 pip install 'httpcore2[socks] @ git+https://github.com/medecau/httpx#subdirectory=src/httpcore2'
 ```
 
-The `SOCKSProxy` class should be using instead of a standard connection pool:
+Use a proxy URL with the `socks5` scheme:
 
 ```python
 import httpcore2

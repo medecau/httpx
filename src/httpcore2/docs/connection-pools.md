@@ -36,11 +36,11 @@ for counter in range(5):
 The output *should* demonstrate the initial request as being substantially slower than the subsequent requests:
 
 ```
-<Response [200]> in {0.529} seconds
-<Response [200]> in {0.096} seconds
-<Response [200]> in {0.097} seconds
-<Response [200]> in {0.095} seconds
-<Response [200]> in {0.098} seconds
+<Response [200]> in 0.529 seconds
+<Response [200]> in 0.096 seconds
+<Response [200]> in 0.097 seconds
+<Response [200]> in 0.095 seconds
+<Response [200]> in 0.098 seconds
 ```
 
 This is to be expected. Once we've established a connection to `"www.example.com"` we're able to reuse it for following requests.
@@ -60,6 +60,7 @@ The connection pool instance is also the main point of configuration. Let's take
 * `max_connections`: The maximum number of concurrent HTTP connections that the pool
                      should allow. Any attempt to send a request on a pool that would
                      exceed this amount will block until a connection is available.
+                     Defaults to `10`.
 * `max_keepalive_connections`: The maximum number of idle HTTP connections that will
                                be maintained in the pool.
 * `keepalive_expiry`: The duration in seconds that an idle HTTP connection may be
@@ -74,6 +75,7 @@ The connection pool instance is also the main point of configuration. Let's take
 
 ### Other options
 
+* `proxy`: An `httpcore2.Proxy` instance, describing a proxy server to send the requests through.
 * `retries`: The maximum number of retries when trying to establish a connection.
 * `local_address`: Local address to connect from. Can also be used to connect using
                    a particular address family. Using `local_address="0.0.0.0"` will
@@ -87,11 +89,11 @@ The connection pool instance is also the main point of configuration. Let's take
 
 Because connection pools hold onto network resources, careful developers may want to ensure that instances are properly closed once they are no longer required.
 
-Working with a single global instance isn't a bad idea for many use case, since the connection pool will automatically be closed when the `__del__` method is called on it:
+Working with a single global instance isn't a bad idea for many use cases. The pool does not close itself, but Python closes any sockets that are still open when they are garbage collected, and emits a `ResourceWarning`:
 
 ```python
 # This is perfectly fine for most purposes.
-# The connection pool will automatically be closed when it is garbage collected,
+# Any open sockets will be closed when they are garbage collected,
 # or when the Python interpreter exits.
 http = httpcore2.ConnectionPool()
 ```

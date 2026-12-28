@@ -7,6 +7,8 @@ allow. (Defaults 20)
 (Default 100)
 - `keepalive_expiry`, time limit on idle keep-alive connections in seconds, or `None` for no limits. (Default 5)
 
+These defaults apply when no `limits` argument is given. If you pass your own `httpx2.Limits`, then `max_keepalive_connections` and `max_connections` are `None` unless you set them.
+
 ```python
 limits = httpx2.Limits(max_keepalive_connections=5, max_connections=10)
 client = httpx2.Client(limits=limits)

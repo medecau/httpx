@@ -1,4 +1,4 @@
-When making a request over HTTPS, HTTPX needs to verify the identity of the requested host. To do this, it uses a bundle of SSL certificates (a.k.a. CA bundle) delivered by a trusted certificate authority (CA).
+When making a request over HTTPS, HTTPX needs to verify the identity of the requested host. To do this, it checks the certificate of the host against a set of trusted certificate authorities (CAs).
 
 ### Enabling and disabling verification
 
@@ -20,7 +20,7 @@ You can disable SSL verification completely and allow insecure requests...
 
 If you're using a `Client()` instance you should pass any `verify=<...>` configuration when instantiating the client.
 
-By default the operating system's trust store is used for SSL verification, via [the `truststore` package](https://truststore.readthedocs.io/).
+By default the operating system's trust store is used for SSL verification. On Windows and macOS this is done via [the `truststore` package](https://truststore.readthedocs.io/), and on other systems by loading the CA certificates from the system's default OpenSSL locations.
 
 For more complex configurations you can pass an [SSL Context](https://docs.python.org/3/library/ssl.html) instance...
 
@@ -29,7 +29,7 @@ import ssl
 import truststore
 import httpx2
 
-# This SSL context is equivalent to the default `verify=True`.
+# On Windows and macOS, this SSL context is equivalent to the default `verify=True`.
 ctx = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
 client = httpx2.Client(verify=ctx)
 ```

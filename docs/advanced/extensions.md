@@ -77,12 +77,24 @@ The following event types are currently exposed...
 * `"connection.connect_tcp"`
 * `"connection.connect_unix_socket"`
 * `"connection.start_tls"`
+* `"connection.retry"`
+
+**Establishing a tunnel through an HTTP proxy**
+
+* `"proxy.start_tls"`
+
+**Establishing the connection through a SOCKS proxy**
+
+* `"socks.connect_tcp"`
+* `"socks.setup_socks5_connection"`
+* `"socks.start_tls"`
+* `"socks.retry"`
 
 **HTTP/1.1 events**
 
 * `"http11.send_request_headers"`
 * `"http11.send_request_body"`
-* `"http11.receive_response"`
+* `"http11.receive_response_headers"`
 * `"http11.receive_response_body"`
 * `"http11.response_closed"`
 
@@ -92,6 +104,7 @@ The following event types are currently exposed...
 * `"http2.send_request_headers"`
 * `"http2.send_request_body"`
 * `"http2.receive_response_headers"`
+* `"http2.receive_remote_settings"`
 * `"http2.receive_response_body"`
 * `"http2.response_closed"`
 
@@ -127,7 +140,7 @@ May include values for `'connect'`, `'read'`, `'write'`, or `'pool'`.
 For example:
 
 ```python
-# Timeout if a connection takes more than 5 seconds to established, or if
+# Timeout if a connection takes more than 5 seconds to be established, or if
 # we are blocked waiting on the connection pool for more than 10 seconds.
 client = httpx2.Client()
 response = client.get(
@@ -142,7 +155,7 @@ This extension is how the `httpx2` timeouts are implemented, ensuring that the t
 
 The target that is used as [the HTTP target instead of the URL path](https://datatracker.ietf.org/doc/html/rfc2616#section-5.1.2).
 
-This enables support constructing requests that would otherwise be unsupported.
+This enables support for constructing requests that would otherwise be unsupported.
 
 * URL paths with non-standard escaping applied.
 * Forward proxy requests using an absolute URI.
@@ -154,19 +167,20 @@ Some examples:
 Using the 'target' extension to send requests without the standard path escaping rules...
 
 ```python
-# Typically a request to "https://www.example.com/test^path" would
+# Typically a request to "https://www.example.com/test<path" would
 # connect to "www.example.com" and send an HTTP/1.1 request like...
 #
-# GET /test%5Epath HTTP/1.1
+# GET /test%3Cpath HTTP/1.1
 #
-# Using the target extension we can include the literal '^'...
+# Using the target extension we can include the literal '<'...
 #
-# GET /test^path HTTP/1.1
+# GET /test<path HTTP/1.1
 #
 # Note that requests must still be valid HTTP requests.
 # For example including whitespace in the target will raise a `LocalProtocolError`.
-extensions = {"target": b"/test^path"}
-response = httpx2.get("https://www.example.com", extensions=extensions)
+client = httpx2.Client()
+extensions = {"target": b"/test<path"}
+response = client.get("https://www.example.com", extensions=extensions)
 ```
 
 The `target` extension also allows server-wide `OPTIONS *` requests to be constructed...
@@ -174,9 +188,10 @@ The `target` extension also allows server-wide `OPTIONS *` requests to be constr
 ```python
 # This will send the following request...
 #
-# CONNECT * HTTP/1.1
+# OPTIONS * HTTP/1.1
+client = httpx2.Client()
 extensions = {"target": b"*"}
-response = httpx2.request("CONNECT", "https://www.example.com", extensions=extensions)
+response = client.request("OPTIONS", "https://www.example.com", extensions=extensions)
 ```
 
 ## Response Extensions
@@ -219,19 +234,19 @@ See the [network backends documentation](https://www.encode.io/httpcore/network-
 
 **Extra network information**
 
-The network stream abstraction also allows access to various low-level information that may be exposed by the underlying socket:
+The network stream abstraction also allows access to various low-level information that may be exposed by the underlying socket, as long as the underlying connection is still open:
 
 ```python
-response = httpx2.get("https://www.example.com")
-network_stream = response.extensions["network_stream"]
+with httpx2.stream("GET", "https://www.example.com") as response:
+    network_stream = response.extensions["network_stream"]
 
-client_addr = network_stream.get_extra_info("client_addr")
-server_addr = network_stream.get_extra_info("server_addr")
-print("Client address", client_addr)
-print("Server address", server_addr)
+    client_addr = network_stream.get_extra_info("client_addr")
+    server_addr = network_stream.get_extra_info("server_addr")
+    print("Client address", client_addr)
+    print("Server address", server_addr)
 ```
 
-The socket SSL information is also available through this interface, although you need to ensure that the underlying connection is still open, in order to access it...
+The socket SSL information is also available through this interface...
 
 ```python
 with httpx2.stream("GET", "https://www.example.com") as response:

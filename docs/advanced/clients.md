@@ -24,7 +24,6 @@ This can bring **significant performance improvements** compared to using the to
 
 - Cookie persistence across requests.
 - Applying configuration across all outgoing requests.
-- Sending requests through HTTP proxies.
 - Using [HTTP/2](../http2.md).
 
 The other sections on this page go into further detail about what you can do with a `Client` instance.
@@ -60,7 +59,7 @@ Once you have a `Client`, you can send requests using `.get()`, `.post()`, etc. 
 <Response [200 OK]>
 ```
 
-These methods accept the same arguments as `httpx2.get()`, `httpx2.post()`, etc. This means that all features documented in the [Quickstart](../quickstart.md) guide are also available at the client level.
+These methods accept the same arguments as `httpx2.get()`, `httpx2.post()`, etc., except for `proxy`, `verify` and `trust_env`, which are set on the client instead. This means that all features documented in the [Quickstart](../quickstart.md) guide are also available at the client level.
 
 For example, to send a request with custom headers:
 
@@ -180,7 +179,7 @@ with httpx2.Client(headers=headers) as client:
 
 If you need to monitor download progress of large responses, you can use response streaming and inspect the `response.num_bytes_downloaded` property.
 
-This interface is required for properly determining download progress, because the total number of bytes returned by `response.content` or `response.iter_content()` will not always correspond with the raw content length of the response if HTTP response compression is being used.
+This interface is required for properly determining download progress, because the total number of bytes returned by `response.content` or `response.iter_bytes()` will not always correspond with the raw content length of the response if HTTP response compression is being used.
 
 For example, showing a progress bar using the [`tqdm`](https://github.com/tqdm/tqdm) library while a response is being downloaded could be done like this…
 
@@ -191,7 +190,7 @@ import httpx2
 from tqdm import tqdm
 
 with tempfile.NamedTemporaryFile() as download_file:
-    url = "https://speed.hetzner.de/100MB.bin"
+    url = "https://fsn1-speed.hetzner.com/100MB.bin"
     with httpx2.stream("GET", url) as response:
         total = int(response.headers["Content-Length"])
 
@@ -213,7 +212,7 @@ import httpx2
 import rich.progress
 
 with tempfile.NamedTemporaryFile() as download_file:
-    url = "https://speed.hetzner.de/100MB.bin"
+    url = "https://fsn1-speed.hetzner.com/100MB.bin"
     with httpx2.stream("GET", url) as response:
         total = int(response.headers["Content-Length"])
 
@@ -233,7 +232,7 @@ with tempfile.NamedTemporaryFile() as download_file:
 
 ## Monitoring upload progress
 
-If you need to monitor upload progress of large responses, you can use request content generator streaming.
+If you need to monitor upload progress of large requests, you can use request content generator streaming.
 
 For example, showing a progress bar using the [`tqdm`](https://github.com/tqdm/tqdm) library.
 
@@ -283,7 +282,7 @@ name of the payloads as keys and either tuple of elements or a file-like object 
 }
 ```
 
-More specifically, if a tuple is used as a value, it must have between 2 and 3 elements:
+More specifically, if a tuple is used as a value, it must have between 2 and 4 elements:
 
 - The first element is an optional file name which can be set to `None`.
 - The second element may be a file-like object or a string which will be automatically
@@ -292,8 +291,10 @@ encoded in UTF-8.
 [MIME type](https://developer.mozilla.org/en-US/docs/Web/HTTP/Basics_of_HTTP/MIME_Types)
 of the file being uploaded. If not specified HTTPX will attempt to guess the MIME type based
 on the file name, with unknown file extensions defaulting to "application/octet-stream".
-If the file name is explicitly set to `None` then HTTPX will not include a content-type
-MIME header field.
+If the file name is explicitly set to `None` and no MIME type is specified then HTTPX will not
+include a content-type MIME header field.
+- An optional fourth element can be used to set additional headers for the file, as a dictionary.
+A content-type in these headers takes priority over the third element.
 
 ```pycon
 >>> files = {'upload-file': (None, 'text content', 'text/plain')}
@@ -303,7 +304,7 @@ MIME header field.
   ...
   "files": {},
   "form": {
-    "upload-file": "text-content"
+    "upload-file": "text content"
   },
   ...
 }

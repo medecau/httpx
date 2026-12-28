@@ -11,7 +11,7 @@ This page lists some common problems or issues you could encounter while develop
 **Description**: When using a proxy and making an HTTPS request, you see an exception looking like this:
 
 ```console
-httpx2.ProxyError: _ssl.c:1091: The handshake operation timed out
+httpx2.ConnectTimeout: _ssl.c:1091: The handshake operation timed out
 ```
 
 **Similar issues**: [encode/httpx#1412](https://github.com/encode/httpx/issues/1412), [encode/httpx#1433](https://github.com/encode/httpx/issues/1433)
@@ -55,9 +55,16 @@ For more information, see [Proxies: FORWARD vs TUNNEL](advanced/proxies.md#forwa
 **Description**: your proxy _does_ support connecting via HTTPS, but you are seeing errors along the lines of...
 
 ```console
-httpx2.ProxyError: [SSL: PRE_MAC_LENGTH_TOO_LONG] invalid alert (_ssl.c:1091)
+httpx2.ConnectError: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate (_ssl.c:1091)
 ```
 
-**Similar issues**: [encode/httpx#1424](https://github.com/encode/httpx/issues/1424).
+On macOS the message says that the certificate is not trusted instead.
 
-**Resolution**: HTTPX does not properly support HTTPS proxies at this time. If that's something you're interested in having, please see [encode/httpx#1434](https://github.com/encode/httpx/issues/1434) and consider lending a hand there.
+**Resolution**: HTTPX supports HTTPS proxies, but the `verify=...` setting of the client does not apply to the certificate of the proxy itself. If that certificate is not trusted by default, pass an SSL context for the proxy:
+
+```python
+ctx = ssl.create_default_context(cafile="path/to/proxy-ca.pem")
+proxy = httpx2.Proxy("https://myproxy.org", ssl_context=ctx)
+with httpx2.Client(proxy=proxy) as client:
+  ...
+```

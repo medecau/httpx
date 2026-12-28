@@ -75,7 +75,7 @@ with httpx2.Client(transport=transport, base_url="http://testserver") as client:
 
 For some more complex cases you might need to customize the WSGI transport. This allows you to:
 
-* Inspect 500 error responses rather than raise exceptions by setting `raise_app_exceptions=False`.
+* Inspect 500 error responses rather than raise exceptions by setting `raise_app_exceptions=False`. This applies to exceptions that the application passes to `start_response` as `exc_info`.
 * Mount the WSGI application at a subpath by setting `script_name` (WSGI).
 * Use a given client address for requests by setting `remote_addr` (WSGI).
 
@@ -292,16 +292,9 @@ class HTTPSRedirectTransport(httpx2.BaseTransport):
     A transport that always redirects to HTTPS.
     """
 
-    def handle_request(self, method, url, headers, stream, extensions):
-        scheme, host, port, path = url
-        if port is None:
-            location = b"https://%s%s" % (host, path)
-        else:
-            location = b"https://%s:%d%s" % (host, port, path)
-        stream = httpx2.ByteStream(b"")
-        headers = [(b"location", location)]
-        extensions = {}
-        return 303, headers, stream, extensions
+    def handle_request(self, request):
+        url = request.url.copy_with(scheme="https")
+        return httpx2.Response(303, headers={"Location": str(url)})
 
 
 # A client where any `http` requests are always redirected to `https`
@@ -336,7 +329,7 @@ client = httpx2.Client(mounts=mounts)
 Adding support for custom schemes:
 
 ```python
-# Support URLs like "file:///Users/sylvia_green/websites/new_client/index.html"
+# Support URLs like "file://localhost/Users/sylvia_green/websites/new_client/index.html"
 mounts = {"file://": FileSystemTransport()}
 client = httpx2.Client(mounts=mounts)
 ```
@@ -426,7 +419,7 @@ mounts = {
 
 It is also possible to define requests that _shouldn't_ be routed through the transport.
 
-To do so, pass `None` as the proxy URL. For example...
+To do so, pass `None` as the transport. For example...
 
 ```python
 mounts = {

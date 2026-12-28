@@ -36,7 +36,7 @@ We can get a better understanding of this by using a network backend to send a b
 ```python
 import httpcore2
 
-# Create an SSL context using 'certifi' for the certificates.
+# Create an SSL context using the system's certificates.
 ssl_context = httpcore2.default_ssl_context()
 
 # A basic HTTP/1.1 request as a plain bytestring.
@@ -45,6 +45,7 @@ request = b'\r\n'.join([
     b'Host: www.example.com',
     b'Accept: */*',
     b'Connection: close',
+    b'',
     b''
 ])
 
@@ -73,7 +74,7 @@ while True:
 
 If we're working with an `async` codebase, then we need to select a different backend.
 
-The `httpcore2.AnyIOBackend` is suitable for usage if you're running under `asyncio`. This is a networking backend implemented using [the `anyio` package](https://anyio.readthedocs.io/en/3.x/).
+The `httpcore2.AnyIOBackend` is suitable for usage if you're running under `asyncio`. This is a networking backend implemented using [the `anyio` package](https://anyio.readthedocs.io/en/stable/).
 
 ```python
 import httpcore2

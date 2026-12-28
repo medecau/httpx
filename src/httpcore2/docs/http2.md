@@ -58,14 +58,14 @@ main()
 
 If you run this with an HTTP/1.1 connection pool, you ought to see output similar to the following:
 
-```python
-<HTTPConnection ['https://en.wikipedia.org:443', HTTP/1.1, IDLE, Request Count: 2]>,
-<HTTPConnection ['https://en.wikipedia.org:443', HTTP/1.1, IDLE, Request Count: 3]>,
-<HTTPConnection ['https://en.wikipedia.org:443', HTTP/1.1, IDLE, Request Count: 6]>,
-<HTTPConnection ['https://en.wikipedia.org:443', HTTP/1.1, IDLE, Request Count: 5]>,
-<HTTPConnection ['https://en.wikipedia.org:443', HTTP/1.1, IDLE, Request Count: 1]>,
-<HTTPConnection ['https://en.wikipedia.org:443', HTTP/1.1, IDLE, Request Count: 1]>,
-<HTTPConnection ['https://en.wikipedia.org:443', HTTP/1.1, IDLE, Request Count: 1]>,
+```
+<HTTPConnection ['https://en.wikipedia.org:443', HTTP/1.1, IDLE, Request Count: 2]>
+<HTTPConnection ['https://en.wikipedia.org:443', HTTP/1.1, IDLE, Request Count: 3]>
+<HTTPConnection ['https://en.wikipedia.org:443', HTTP/1.1, IDLE, Request Count: 6]>
+<HTTPConnection ['https://en.wikipedia.org:443', HTTP/1.1, IDLE, Request Count: 5]>
+<HTTPConnection ['https://en.wikipedia.org:443', HTTP/1.1, IDLE, Request Count: 1]>
+<HTTPConnection ['https://en.wikipedia.org:443', HTTP/1.1, IDLE, Request Count: 1]>
+<HTTPConnection ['https://en.wikipedia.org:443', HTTP/1.1, IDLE, Request Count: 1]>
 <HTTPConnection ['https://en.wikipedia.org:443', HTTP/1.1, IDLE, Request Count: 1]>
 Complete in 0.586 seconds
 ```
@@ -81,7 +81,7 @@ with httpcore2.ConnectionPool(http2=True) as http:
 
 And run the same script again, we should end up with something like this:
 
-```python
+```
 <HTTPConnection ['https://en.wikipedia.org:443', HTTP/2, IDLE, Request Count: 20]>
 Complete in 0.573 seconds
 ```
@@ -122,7 +122,7 @@ Most browsers only provide HTTP/2 support over HTTPS connections, and this is al
 
 Servers can optionally also support HTTP/2 over HTTP by supporting the `Upgrade: h2c` header.
 
-This mechanism is not supported by `httpcore2`. It requires an additional round-trip between the client and server, and also requires any request body to be sent twice.
+This mechanism is not supported by `httpcore2`.
 
 ### Prior Knowledge
 
@@ -149,13 +149,13 @@ The following pseudo-headers are used by HTTP/2 in the request:
 * `:authority` - Equivalent to the `Host` header in HTTP/1.1. In `httpcore2` this is represented using the request `Host` header, which is automatically populated from the request URL if no `Host` header is explicitly included.
 * `:scheme` - Taken from the URL of the request.
 
-These pseudo-headers are included in `httpcore2` as part of the `request.method` and `request.url` attributes, and through the `request.headers["Host"]` header. *They are not exposed directly by their psuedo-header names.*
+These pseudo-headers are included in `httpcore2` as part of the `request.method` and `request.url` attributes, and through the `Host` header in `request.headers`. *They are not exposed directly by their pseudo-header names.*
 
 The one other difference to be aware of is the `Transfer-Encoding: chunked` header.
 
 In HTTP/2 this header is never used, since streaming data is framed using a different mechanism.
 
-In `httpcore2` the `Transfer-Encoding: chunked` header is always used to represent the presence of a streaming body on the request, and is automatically populated if required. However the header is only sent if the underlying connection ends up being HTTP/1.1, and is omitted if the underlying connection ends up being HTTP/2.
+In `httpcore2` the `Transfer-Encoding: chunked` header is used to represent the presence of a streaming body on the request, and is automatically populated if required. However the header is only sent if the underlying connection ends up being HTTP/1.1, and is omitted if the underlying connection ends up being HTTP/2.
 
 ## Response headers
 
@@ -163,4 +163,4 @@ The following pseudo-header is used by HTTP/2 in the response:
 
 * `:status` - The response status code.
 
-In `httpcore2` this *is represented by the `response.status` attribute, rather than being exposed as a psuedo-header*.
+In `httpcore2` this *is represented by the `response.status` attribute, rather than being exposed as a pseudo-header*.

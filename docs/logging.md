@@ -17,7 +17,7 @@ logging.basicConfig(
 httpx2.get("https://www.example.com")
 ```
 
-Will send debug level output to the console, or wherever `stdout` is directed too...
+Will send debug level output to the console, or wherever `stderr` is directed to...
 
 ```
 DEBUG [2024-09-28 17:27:40] httpcore2.connection - connect_tcp.started host='www.example.com' port=443 local_address=None timeout=5.0 socket_options=None

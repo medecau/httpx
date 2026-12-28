@@ -24,7 +24,7 @@ It works the same way with the async client, using `async with` and `await`:
 ...         message = await ws.receive_text()
 ```
 
-Both `ws://` and `wss://` URLs are supported, as well as their `http://` and `https://` equivalents. The handshake is a regular HTTP request, so the client's configuration - headers, cookies, authentication, proxies, and timeouts - applies as usual.
+Both `ws://` and `wss://` URLs are supported, as well as their `http://` and `https://` equivalents. The handshake is a regular HTTP request, so the client's configuration - headers, cookies, authentication, proxies, and timeouts - applies as usual. The exception is `ws://` URLs with an HTTP proxy, which fail, because the connection through the proxy is always upgraded to TLS.
 
 The session is closed automatically when exiting the context manager.
 

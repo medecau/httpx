@@ -42,7 +42,7 @@ print(response.text)  # The text will either be decoded with the Content-Type
 
 In cases where the server is not reliably including character set information, and where we don't know what encoding is being used, we can enable auto-detection to make a best-guess attempt when decoding from bytes to text.
 
-To use auto-detection you need to set the `default_encoding` argument to a callable instead of a string. This callable should be a function which takes the input bytes as an argument and returns the character set to use for decoding those bytes to text.
+To use auto-detection you need to set the `default_encoding` argument to a callable instead of a string. This callable should be a function which takes the input bytes as an argument and returns the character set to use for decoding those bytes to text. It is used only once the body has been read: when you stream the text, `utf-8` is used instead.
 
 There are two widely used Python packages which both handle this functionality:
 

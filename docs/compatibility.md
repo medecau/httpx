@@ -92,8 +92,7 @@ And using `data=...` to send form data:
 httpx2.post(..., data={"message": "Hello, world"})
 ```
 
-Using the `data=<text/byte content>` will raise a deprecation warning,
-and is expected to be fully removed with the HTTPX 1.0 release.
+Using the `data=<text/byte content>` will raise a deprecation warning.
 
 ## Upload files
 
@@ -104,7 +103,7 @@ opened in text mode.
 ## Content encoding
 
 HTTPX uses `utf-8` for encoding `str` request bodies. For example, when using `content=<str>` the request body will be encoded to `utf-8` before being sent over the wire. This differs from Requests which uses `latin1`. If you need an explicit encoding, pass encoded bytes explicitly, e.g. `content=<str>.encode("latin1")`.
-For response bodies, assuming the server didn't send an explicit encoding then HTTPX will do its best to figure out an appropriate encoding. HTTPX makes a guess at the encoding to use for decoding the response using `charset_normalizer`. Fallback to that or any content with less than 32 octets will be decoded using `utf-8` with the `error="replace"` decoder strategy.
+For response bodies, assuming the server didn't send an explicit encoding then HTTPX will decode the content using `utf-8` with the `errors="replace"` decoder strategy. To use a different encoding, or to detect the encoding, set `default_encoding` on the client.
 
 ## Cookies
 
@@ -117,7 +116,7 @@ client = httpx2.Client(cookies=...)
 client.post(...)
 ```
 
-This usage is **not** supported:
+This usage is **deprecated**, and raises a `DeprecationWarning`:
 
 ```python
 client = httpx2.Client()
@@ -143,7 +142,7 @@ with httpx2.stream("GET", "https://www.example.com") as response:
     ...
 ```
 
-Within a `stream()` block request data is made available with:
+Within a `stream()` block response data is made available with:
 
 * `.iter_bytes()` - Instead of `response.iter_content()`
 * `.iter_text()` - Instead of `response.iter_content(decode_unicode=True)`
@@ -171,7 +170,7 @@ When using `httpx2.Client(mounts={...})` to map to a selection of different tran
 
 This is different to the `requests` usage of `proxies={"http": ..., "https": ...}`.
 
-This change is for better consistency with more complex mappings, that might also include domain names, such as `mounts={"all://": ..., httpx2.HTTPTransport(proxy="all://www.example.com": None})` which maps all requests onto a proxy, except for requests to "www.example.com" which have an explicit exclusion.
+This change is for better consistency with more complex mappings, that might also include domain names, such as `mounts={"all://": httpx2.HTTPTransport(proxy="http://localhost:8030"), "all://www.example.com": None}` which maps all requests onto a proxy, except for requests to "www.example.com" which have an explicit exclusion.
 
 Also note that `requests.Session.request(...)` allows a `proxies=...` parameter, whereas `httpx2.Client.request(...)` does not allow `mounts=...`.
 
@@ -203,7 +202,7 @@ We don't support `response.is_ok` since the naming is ambiguous there, and might
 
 There is no notion of [prepared requests](https://requests.readthedocs.io/en/stable/user/advanced/#prepared-requests) in HTTPX. If you need to customize request instantiation, see [Request instances](advanced/clients.md#request-instances).
 
-Besides, `httpx2.Request()` does not support the `auth`, `timeout`, `follow_redirects`, `mounts`, `verify` and `cert` parameters. However these are available in `httpx2.request`, `httpx2.get`, `httpx2.post` etc., as well as on [`Client` instances](advanced/clients.md#sharing-configuration-across-requests).
+Besides, `httpx2.Request()` does not support the `auth`, `timeout`, `follow_redirects`, `mounts`, `verify` and `cert` parameters. However `auth`, `timeout`, `follow_redirects` and `verify` are available in `httpx2.request`, `httpx2.get`, `httpx2.post` etc., and all of them are available on [`Client` instances](advanced/clients.md#sharing-configuration-across-requests).
 
 ## Mocking
 
@@ -221,13 +220,13 @@ On the other hand, HTTPX2 uses [`httpcore2`](https://github.com/medecau/httpx/tr
 
 `requests` omits `params` whose values are `None` (e.g. `requests.get(..., params={"foo": None})`). This is not supported by HTTPX.
 
-For both query params (`params=`) and form data (`data=`), `requests` supports sending a list of tuples (e.g. `requests.get(..., params=[('key1', 'value1'), ('key1', 'value2')])`). This is not supported by HTTPX. Instead, use a dictionary with lists as values. E.g.: `httpx2.get(..., params={'key1': ['value1', 'value2']})` or with form data: `httpx2.post(..., data={'key1': ['value1', 'value2']})`.
+For both query params (`params=`) and form data (`data=`), `requests` supports sending a list of tuples (e.g. `requests.get(..., params=[('key1', 'value1'), ('key1', 'value2')])`). HTTPX supports this for `params=`, but not for `data=`. Instead, use a dictionary with lists as values: `httpx2.post(..., data={'key1': ['value1', 'value2']})`.
 
 ## Event Hooks
 
 `requests` allows event hooks to mutate `Request` and `Response` objects. See [examples](https://requests.readthedocs.io/en/master/user/advanced/#event-hooks) given in the documentation for `requests`.
 
-In HTTPX, event hooks may access properties of requests and responses, but event hook callbacks cannot mutate the original request/response.
+In HTTPX, event hooks may also mutate the request or response that they are passed. The return value of an event hook is ignored, so a callback cannot replace the request/response with a different instance.
 
 If you are looking for more control, consider checking out [Custom Transports](advanced/transports.md#custom-transports).
 
