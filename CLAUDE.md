@@ -20,16 +20,16 @@ Read `THREAT_MODEL.md` before changing TLS, redirects, proxies, request framing,
 - If a change mixes both, or it is unclear which side it falls on, ask the user.
 - Keep the package names, import names, and public API compatible with upstream. Keep the copyright notices in the `LICENSE.md` files.
 
-To list upstream commits that are not in the fork (add the remote once with `git remote add upstream https://github.com/pydantic/httpx2.git`):
+To list upstream commits that are not in the fork (add the remote once with `git remote add --no-tags upstream https://github.com/pydantic/httpx2.git`; `--no-tags` keeps upstream's version tags out):
 
 ```shell
 git fetch upstream main
 git log --oneline main..upstream/main
 ```
 
-`README.md` describes the fork, so keep its fork notice and installation section when upstream edits conflict with them. `docs/`, `.github/`, `redirects/`, and `wrangler.toml` still describe or serve the upstream project.
+`README.md` describes the fork, so keep its fork notice and installation section when upstream edits conflict with them. `docs/` still describes the upstream project. The fork deleted what served upstream's publishing and hosting: `.github/workflows/publish.yml`, the `deploy-docs` job in `main.yml`, `redirects/`, and `wrangler.toml`. Keep them deleted when upstream changes them.
 
-Dependents install from git and must declare both `httpx2` and `httpcore2`, because `httpx2` pins the exact `httpcore2` version built from the same commit. Versions come from git tags. The fork has none, so builds are versioned `0.0.1.devN+<sha>` and do not satisfy a requirement such as `httpx2>=2`.
+Dependents install from git and must declare both `httpx2` and `httpcore2`, because `httpx2` pins the exact `httpcore2` version built from the same commit. If another dependency requires `httpx2>=2`, a tagged fork version satisfies it. A capped requirement such as `httpx2<3` does not resolve; with uv, the dependent can bypass it with `override-dependencies = ["httpx2"]` under `[tool.uv]`.
 
 ## Commands
 
@@ -101,11 +101,12 @@ Some differences between the halves are deliberate, so check the comments and `g
 - In `tests/httpx2`, most client tests use `httpx2.MockTransport`. Tests that need real network I/O use the `server` fixture (uvicorn in a thread), and WebSocket tests use `server_factory`. `tests/httpcore2` mostly feeds byte lists to `AsyncMockBackend`, where each item is the result of one `read()`.
 - Unset lowercase `http_proxy`, `https_proxy`, `all_proxy`, and `no_proxy` before running `tests/httpx2`: `clean_environ` strips only the uppercase names.
 
-## Changelog and releases
+## Versions and releases
 
-These are upstream's conventions. Upstream owns the `httpx2` and `httpcore2` names on PyPI, so the fork does not publish there.
+The fork is distributed only through git, hosted on GitHub. It is not published to PyPI, where upstream owns both package names.
 
-- User-facing changes go under `## Unreleased` in the changelog of the package whose source changed (`src/httpx2/CHANGELOG.md` or `src/httpcore2/CHANGELOG.md`), with a link to the PR. Docs, tests, and tooling are left out.
-- A "Prepare version X.Y.Z" PR edits only the two changelogs; the git tag sets the version.
-- Pushing any git tag triggers `publish.yml`, which tries to upload both packages to PyPI. Do not push tags to the fork while that workflow can run.
+- Versions are CalVer in a SemVer-compatible form, `YYYY.M.N`: year, month without a leading zero, and a release counter that restarts at 0 each month. The first release of January 2027 is `2027.1.0`.
+- A release is a signed, annotated tag on `main` with a `v` prefix (`git tag -s v2027.1.0 -m "Version 2027.1.0"`). `uv-dynamic-versioning` reads the version of both packages from it, so no file needs a version bump. Commits after a tag build as `2027.1.1.devN+<sha>`.
+- Never push upstream's `v2.x` tags to the fork. The nearest tag wins, so one would move the version back to 2.x.
+- `CHANGELOG.md` in each package comes from upstream and keeps upstream's version headings. The `httpx2` build fails without at least one `## <number>` heading.
 - Workflow actions are pinned in the generated `.github/workflows/actions.lock`. After changing a `uses:` line, run `gh actions-lock`.

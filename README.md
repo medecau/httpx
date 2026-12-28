@@ -13,7 +13,7 @@ HTTPX2 is a fully featured HTTP client library for Python. It includes **an inte
 
 Upstream changes are reviewed before they are pulled in, and most are expected to be. Changes that mainly serve Pydantic's business interests, such as promoting or favouring its commercial products, are left out because they do not benefit a general-purpose HTTP package.
 
-The package names, import names, and API are the same as upstream.
+The package names, import names, and API are the same as upstream. The version numbers are not: see [Installation](#installation).
 
 ---
 
@@ -101,6 +101,8 @@ pip install \
 ```
 
 For optional features, add the extra to `httpx2`, for example `httpx2[http2]`.
+
+Releases are git tags with date-based versions ([CalVer](https://calver.org/)) in the form `vYYYY.M.N`, where `N` counts the releases in that month from 0. To pin one, add `tag = "vYYYY.M.N"` to both uv sources, or `@vYYYY.M.N` before `#subdirectory` in both pip URLs.
 
 ## Documentation
 
