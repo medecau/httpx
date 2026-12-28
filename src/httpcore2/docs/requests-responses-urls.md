@@ -61,28 +61,3 @@ b'https://www.example.com/search?q=python'
 ```
 
 The four components can also be passed as keyword arguments, for URLs that have already been parsed.
-
----
-
-# Reference
-
-## `httpcore2.Request`
-
-::: httpcore2.Request
-    handler: python
-    rendering:
-        show_source: False
-
-## `httpcore2.Response`
-
-::: httpcore2.Response
-    handler: python
-    rendering:
-        show_source: False
-
-## `httpcore2.URL`
-
-::: httpcore2.URL
-    handler: python
-    rendering:
-        show_source: False

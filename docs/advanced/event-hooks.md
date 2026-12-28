@@ -1,3 +1,5 @@
+# Event Hooks
+
 HTTPX allows you to register "event hooks" with the client, that are called
 every time a particular type of event takes place.
 
@@ -31,12 +33,12 @@ def raise_on_4xx_5xx(response):
 client = httpx2.Client(event_hooks={'response': [raise_on_4xx_5xx]})
 ```
 
-!!! note
-    Response event hooks are called before determining if the response body
-    should be read or not.
-
-    If you need access to the response body inside an event hook, you'll
-    need to call `response.read()`, or for AsyncClients, `response.aread()`.
+> [!NOTE]
+> Response event hooks are called before determining if the response body
+> should be read or not.
+>
+> If you need access to the response body inside an event hook, you'll
+> need to call `response.read()`, or for AsyncClients, `response.aread()`.
 
 The hooks are also allowed to modify `request` and `response` objects.
 
@@ -62,7 +64,7 @@ client.event_hooks['request'] = [log_request]
 client.event_hooks['response'] = [log_response, raise_on_4xx_5xx]
 ```
 
-!!! note
-    If you are using HTTPX's async support, then you need to be aware that
-    hooks registered with `httpx2.AsyncClient` MUST be async functions,
-    rather than plain functions.
+> [!NOTE]
+> If you are using HTTPX's async support, then you need to be aware that
+> hooks registered with `httpx2.AsyncClient` MUST be async functions,
+> rather than plain functions.

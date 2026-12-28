@@ -28,7 +28,9 @@ git fetch upstream main
 git log --oneline main..upstream/main
 ```
 
-`README.md`, `docs/`, and the `httpcore2` docs describe the fork, so keep their fork notices, install commands, and version policy when upstream edits conflict with them. The fork deleted what served upstream's publishing and hosting: `.github/workflows/publish.yml`, the `deploy-docs` job in `main.yml`, `redirects/`, `wrangler.toml`, and `.github/ISSUE_TEMPLATE/`. Keep them deleted when upstream changes them.
+`README.md`, `docs/`, and the `httpcore2` docs describe the fork, so keep their fork notices, install commands, and version policy when upstream edits conflict with them. The fork deleted what served upstream's publishing and hosting: `.github/workflows/publish.yml`, the `deploy-docs` job in `main.yml`, `redirects/`, `wrangler.toml`, and `.github/ISSUE_TEMPLATE/`. It also deleted what the switch from MkDocs to pdoc replaced: both `mkdocs.yml` files, `docs/overrides/`, `docs/css/`, `docs/api.md`, and `connections.md` and `table-of-contents.md` in `src/httpcore2/docs/`. Keep all of them deleted when upstream changes them, and move new text from `docs/api.md` into docstrings.
+
+Upstream writes its guides for MkDocs. After a merge, run `scripts/docs` and fix what it reports, see [Documentation](#documentation).
 
 Dependents install from git and must declare both `httpx2` and `httpcore2`, because `httpx2` pins the exact `httpcore2` version built from the same commit. Installing only `httpx2` from its git URL fails with pip, and with uv it fails unless a cached build hides the problem, so test install instructions with an empty cache (`UV_CACHE_DIR=$(mktemp -d)`). If another dependency requires `httpx2>=2`, a tagged fork version satisfies it. A capped requirement such as `httpx2<3` does not resolve; with uv, the dependent can bypass it with `override-dependencies = ["httpx2"]` under `[tool.uv]`.
 
@@ -50,8 +52,8 @@ scripts/install      # uv sync --frozen
 scripts/lint         # format, autofix, then regenerate the httpcore2 sync code
 scripts/check        # read-only: lockfile, ruff, strict mypy, unasync check
 scripts/test         # final gate: scripts/check, full test suite, 100% coverage
-scripts/build        # build both packages and the docs
-scripts/docs         # serve the docs locally (Zensical, reading mkdocs.yml)
+scripts/build        # build both packages
+scripts/docs         # build the docs into site/, then serve them on localhost:8000 (Python 3.12+)
 
 uv run pytest tests/httpx2/test_multipart.py                                    # one file
 uv run pytest tests/httpcore2/_async/test_http11.py::test_http11_connection     # one test
@@ -100,10 +102,21 @@ Some differences between the halves are deliberate, so check the comments and `g
 
 ## Public API changes
 
-- **httpx2**: add the name to its module's `__all__` and to `httpx2/__init__.py`; a test requires an exact match. WebSocket names are exported only from `httpx2/websockets/__init__.py`, which needs `wsproto`. `httpx2/__init__.py` sets `__module__` on every export, so exporting a plain constant or a type alias breaks `import httpx2`. Members listed explicitly in `docs/api.md` need updating too.
+- **httpx2**: add the name to its module's `__all__` and to `httpx2/__init__.py`; a test requires an exact match. WebSocket names are exported only from `httpx2/websockets/__init__.py`, which needs `wsproto`. `httpx2/__init__.py` sets `__module__` on every export, so exporting a plain constant or a type alias breaks `import httpx2`. Give it a docstring: that is its only entry in the API docs.
 - **httpcore2**: import the name in `httpcore2/__init__.py`, add it to `__all__` there, and set `Name.__module__ = "httpcore2"` at the bottom of the defining module. No test notices a missing export.
 - **A new httpcore2 exception** needs an httpx2 exception of the same name and an entry in `_load_httpcore_exceptions()` in `_transports/default.py`. Tests check the name but not the entry.
 - **A new client option that reaches the pool** is forwarded by hand at every layer, for sync and async: `_init_transport` and `_init_proxy_transport`, the three pool calls in `HTTPTransport`, the `HTTPProxy`/`SOCKSProxy` constructors, and each `create_connection()`. Nothing fails if the proxy path is missed, so test the option with `proxy=` too. On Emscripten, `HTTPTransport` comes from the external `httpx2-jsfetch` package and rejects unknown keywords, so pass a new option only when it is set. CI does not test Emscripten.
+
+## Documentation
+
+`scripts/build_docs.py` builds the site with [medecau/pdoc](https://github.com/medecau/pdoc). `uv.lock` pins the pdoc commit; `uv lock --upgrade-package pdoc` moves it. The API pages (`httpx2`, `httpx2.websockets`, `httpcore2`) come from the docstrings, and every Markdown file in `docs/` and `src/httpcore2/docs/` is a guide with its own page. The two `index.md` files open the `httpx2` and `httpcore2` pages.
+
+- To add a guide, start it with a `# Title` and list it in `MENU` in the script. The page title and the menu entry come from the heading.
+- The build fails on broken links, anchors and images, guides missing from `MENU`, new pdoc warnings, and MkDocs markup. Write notes as `> [!NOTE]` instead of `!!! note`, use `*emphasis*` instead of `_emphasis_`, and replace `::: name` blocks with a mention of the full name in backticks, which pdoc links.
+- Link to other guides by their `.md` path, which also works on GitHub. In docstrings, these paths start from `docs/` for `httpx2` and from `src/httpcore2/docs/` for `httpcore2`.
+- Docstrings use the Google format. A line that ends in a colon and is followed by an indented block becomes a section heading, so put examples in code fences.
+- Describe an attribute with a bare annotation in the class body and a docstring below it, as in `Response`. pdoc does not see attributes that are assigned inside an `if` in `__init__`.
+- The script undoes the `__module__` assignments in memory, because they keep pdoc from finding the source. `docs/templates/module.html.jinja2` adds the menu to pdoc's template.
 
 ## Tests
 

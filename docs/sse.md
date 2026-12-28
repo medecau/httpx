@@ -53,7 +53,7 @@ When the payload is JSON, `event.json()` decodes `event.data` for you:
 
 ## Accessing the response
 
-The underlying [`Response`](api.md#response) is available as `source.response`, which is useful for inspecting the status code or headers before iterating:
+The underlying `httpx2.Response` is available as `source.response`, which is useful for inspecting the status code or headers before iterating:
 
 ```pycon
 >>> with client.sse("https://example.com/sse") as source:

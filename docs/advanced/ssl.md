@@ -1,6 +1,8 @@
+# SSL
+
 When making a request over HTTPS, HTTPX needs to verify the identity of the requested host. To do this, it checks the certificate of the host against a set of trusted certificate authorities (CAs).
 
-### Enabling and disabling verification
+## Enabling and disabling verification
 
 By default httpx2 will verify HTTPS connections, and raise an error for invalid SSL cases...
 
@@ -16,7 +18,7 @@ You can disable SSL verification completely and allow insecure requests...
 <Response [200 OK]>
 ```
 
-### Configuring client instances
+## Configuring client instances
 
 If you're using a `Client()` instance you should pass any `verify=<...>` configuration when instantiating the client.
 
@@ -57,7 +59,7 @@ ctx = ssl.create_default_context(cafile="path/to/certs.pem")  # Either cafile or
 client = httpx2.Client(verify=ctx)
 ```
 
-### Client side certificates
+## Client side certificates
 
 Client side certificates allow a remote server to verify the client. They tend to be used within private organizations to authenticate requests to remote servers.
 
@@ -69,11 +71,11 @@ ctx.load_cert_chain(certfile="path/to/client.pem")  # Optionally also keyfile or
 client = httpx2.Client(verify=ctx)
 ```
 
-### Working with `SSL_CERT_FILE` and `SSL_CERT_DIR`
+## Working with `SSL_CERT_FILE` and `SSL_CERT_DIR`
 
 `httpx2` does respect the `SSL_CERT_FILE` and `SSL_CERT_DIR` environment variables by default. For details, refer to [the section on the environment variables page](../environment_variables.md#ssl_cert_file).
 
-### Making HTTPS requests to a local server
+## Making HTTPS requests to a local server
 
 When making requests to local servers, such as a development server running on `localhost`, you will typically be using unencrypted HTTP connections.
 

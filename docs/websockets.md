@@ -100,7 +100,7 @@ You can also send a Ping manually. `ping()` returns an event that is set when th
 
 ## Accessing the handshake response
 
-The [`Response`](api.md#response) that upgraded the connection is available as `ws.response`, which is useful for inspecting the handshake headers:
+The `httpx2.Response` that upgraded the connection is available as `ws.response`, which is useful for inspecting the handshake headers:
 
 ```pycon
 >>> with client.websocket("wss://example.com/ws") as ws:

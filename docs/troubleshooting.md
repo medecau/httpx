@@ -52,7 +52,7 @@ For more information, see [Proxies: FORWARD vs TUNNEL](advanced/proxies.md#forwa
 
 ### Error when making requests to an HTTPS proxy
 
-**Description**: your proxy _does_ support connecting via HTTPS, but you are seeing errors along the lines of...
+**Description**: your proxy *does* support connecting via HTTPS, but you are seeing errors along the lines of...
 
 ```console
 httpx2.ConnectError: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate (_ssl.c:1091)

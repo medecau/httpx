@@ -118,14 +118,3 @@ proxy = httpcore2.Proxy(
 pool = httpcore2.ConnectionPool(proxy=proxy)
 r = pool.request("GET", "https://www.example.com/")
 ```
-
----
-
-# Reference
-
-## `httpcore2.Proxy`
-
-::: httpcore2.Proxy
-    handler: python
-    rendering:
-        show_source: False

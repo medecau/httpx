@@ -1,3 +1,5 @@
+# Transports
+
 HTTPX's `Client` also accepts a `transport` argument. This argument allows you
 to provide a custom Transport object that will be used to perform the actual
 sending of the requests.
@@ -417,7 +419,7 @@ mounts = {
 
 ### No-proxy support
 
-It is also possible to define requests that _shouldn't_ be routed through the transport.
+It is also possible to define requests that *shouldn't* be routed through the transport.
 
 To do so, pass `None` as the transport. For example...
 

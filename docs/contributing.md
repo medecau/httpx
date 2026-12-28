@@ -8,7 +8,7 @@ Most upstream changes are pulled in after review. Changes that mainly serve Pyda
 
 ## Reporting Bugs or Other Issues
 
-Report bugs and security problems as public [issues](https://github.com/medecau/httpx/issues). Security problems need no private report: this project practices full disclosure. The [threat model](https://github.com/medecau/httpx/blob/main/THREAT_MODEL.md) describes what counts as one.
+Report bugs and security problems as public [issues](https://github.com/medecau/httpx/issues). Security problems need no private report: this project practices full disclosure. The [threat model](../THREAT_MODEL.md) describes what counts as one.
 
 Try to be more descriptive as you can and in case of a bug report,
 provide as much information as possible like:
@@ -76,13 +76,25 @@ $ scripts/check
 
 ## Documenting
 
-Documentation pages are located under the `docs/` folder.
+The documentation is built with [pdoc](https://github.com/medecau/pdoc), and published to <https://medecau.github.io/httpx/> on every push to `main`. It consists of:
 
-To run the documentation site locally (useful for previewing changes), use:
+- The API pages, which come from the docstrings in `src/`.
+- The guides, which are the Markdown files in `docs/` and `src/httpcore2/docs/`.
+
+To build the documentation and preview it at <http://localhost:8000>, use:
 
 ```shell
 $ scripts/docs
 ```
+
+This needs Python 3.12 or newer. Run it again after a change, since the preview does not update itself.
+
+To add a guide, create a Markdown file that starts with a `# Title`, and add it to `MENU` in `scripts/build_docs.py`. When writing one:
+
+- Link to other guides by file name, such as `[Timeouts](timeouts.md)`. The build turns this into a link to the page.
+- Link to the API by writing the full name as code, such as `httpx2.Response`.
+- Write notes as `> [!NOTE]`, `> [!TIP]`, `> [!IMPORTANT]`, `> [!WARNING]` or `> [!CAUTION]`.
+- Use `*` for emphasis, not `_`.
 
 ## Resolving Build / CI Failures
 
@@ -113,8 +125,12 @@ and if that job succeeds commit the changes.
 
 ### Docs Job Failed
 
-This job failing means the documentation failed to build. This can happen for
-a variety of reasons like invalid markdown or missing configuration within `mkdocs.yml`.
+This job failing means the documentation failed to build. The output lists the reasons,
+such as a broken link or a guide that is missing from the menu. To build it within a shell run:
+
+```shell
+$ scripts/docs
+```
 
 ### Python 3.X Job Failed
 

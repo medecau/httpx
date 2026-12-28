@@ -11,6 +11,7 @@ members = ["src/httpx2", "src/httpcore2"]
 [tool.uv.sources]
 httpcore2 = { workspace = true }
 httpx2 = { workspace = true }
+pdoc = { git = "https://github.com/medecau/pdoc" }
 
 [dependency-groups]
 dev = [
@@ -38,7 +39,7 @@ dev = [
   # Packaging
   "twine>=7.0.0",
 ]
-docs = ["zensical>=0.0.57", "mkdocstrings[python]>=1.0.6"]
+docs = ["pdoc"]
 bench = [
   "aiohttp>=3.14.3",
   "pyinstrument>=5.1.3",

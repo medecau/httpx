@@ -1,15 +1,13 @@
----
-title: HTTPX2
----
+# HTTPX2
 
 *A next-generation HTTP client for Python.*
 
 HTTPX2 is a fully featured HTTP client for Python, which provides sync and async APIs, support for both HTTP/1.1 and HTTP/2, and native support for WebSockets.
 
-!!! note
-    This is an independent fork of [pydantic/httpx2](https://github.com/pydantic/httpx2), maintained for use as a dependency in other packages. It is not published to PyPI: `pip install httpx2` installs the upstream package.
-
-    HTTPX2 is Pydantic's continuation of [HTTPX](https://github.com/encode/httpx), started by [@lovelydinosaur](https://github.com/lovelydinosaur) and the HTTPX community. This fork exists thanks to the work of all of them.
+> [!NOTE]
+> This is an independent fork of [pydantic/httpx2](https://github.com/pydantic/httpx2), maintained for use as a dependency in other packages. It is not published to PyPI: `pip install httpx2` installs the upstream package.
+>
+> HTTPX2 is Pydantic's continuation of [HTTPX](https://github.com/encode/httpx), started by [@lovelydinosaur](https://github.com/lovelydinosaur) and the HTTPX community. This fork exists thanks to the work of all of them.
 
 ---
 
@@ -69,10 +67,10 @@ Plus all the standard features of `requests`...
 
 For a run-through of all the basics, head over to the [QuickStart](quickstart.md).
 
-For more advanced topics, see the **Advanced** section,
+For more advanced topics, see the **Advanced** guides in the menu,
 the [async support](async.md) section, or the [HTTP/2](http2.md) section.
 
-The [Developer Interface](api.md) provides a comprehensive API reference.
+The [API reference](#api) covers every public name. The WebSocket classes are in `httpx2.websockets`, and the transport underneath is in `httpcore2`.
 
 To find out about tools that integrate with HTTPX2, see [Third Party Packages](third_party_packages.md).
 
@@ -95,7 +93,7 @@ As well as these optional installs:
 * `click` - Command line client support. *(Optional, with `httpx2[cli]`)*
 * `pygments` - Syntax highlighting in the command line client. *(Optional, with `httpx2[cli]`)*
 * `brotli` or `brotlicffi` - Decoding for "brotli" compressed responses. *(Optional, with `httpx2[brotli]`)*
-* `backports.zstd` - Decoding for "zstd" compressed responses on Python 3.13 and below. *(Optional, with `httpx2[zstd]`. On Python 3.14+, `zstd` is supported via the stdlib [`compression.zstd`][] module when it is available, and the `httpx2[zstd]` extra installs nothing.)*
+* `backports.zstd` - Decoding for "zstd" compressed responses on Python 3.13 and below. *(Optional, with `httpx2[zstd]`. On Python 3.14+, `zstd` is supported via the stdlib [`compression.zstd`](https://docs.python.org/3/library/compression.zstd.html) module when it is available, and the `httpx2[zstd]` extra installs nothing.)*
 
 A huge amount of credit is due to `requests` for the API layout that
 much of this work follows, as well as to `urllib3` for plenty of design

@@ -1,3 +1,5 @@
+# Proxies
+
 HTTPX supports setting up [HTTP proxies](https://en.wikipedia.org/wiki/Proxy_server#Web_proxy_servers) via the `proxy` parameter to be passed on client initialization or top-level API functions like `httpx2.get(..., proxy=...)`.
 
 <div align="center">
@@ -28,12 +30,14 @@ with httpx2.Client(mounts=proxy_mounts) as client:
 
 For detailed information about how `mounts` routes requests, see the [Routing](transports.md#routing) section.
 
-!!! tip "Gotcha"
-    In most cases, the proxy URL for the `https://` key _should_ use the `http://` scheme (that's not a typo!).
-
-    This is because HTTP proxying requires initiating a connection with the proxy server. While it's possible that your proxy supports doing it via HTTPS, most proxies only support doing it via HTTP.
-
-    For more information, see [FORWARD vs TUNNEL](#forward-vs-tunnel).
+> [!TIP]
+> **Gotcha**
+>
+> In most cases, the proxy URL for the `https://` key *should* use the `http://` scheme (that's not a typo!).
+>
+> This is because HTTP proxying requires initiating a connection with the proxy server. While it's possible that your proxy supports doing it via HTTPS, most proxies only support doing it via HTTP.
+>
+> For more information, see [FORWARD vs TUNNEL](#forward-vs-tunnel).
 
 ## Authentication
 
@@ -46,8 +50,8 @@ with httpx2.Client(proxy="http://username:password@localhost:8030") as client:
 
 ## Proxy mechanisms
 
-!!! note
-    This section describes **advanced** proxy concepts and functionality.
+> [!NOTE]
+> This section describes **advanced** proxy concepts and functionality.
 
 ### FORWARD vs TUNNEL
 

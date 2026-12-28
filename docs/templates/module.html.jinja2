@@ -1,0 +1,46 @@
+{# Extends pdoc's template with the menu and the guides, see `scripts/build_docs.py`. #}
+{% extends "default/module.html.jinja2" %}
+{% set page = module.modulename %}
+{% block title %}{{ titles[page] }}{% if page != "httpx2" %} - HTTPX2{% endif %}{% endblock %}
+{% block head %}
+    <style>
+        nav.pdoc details { margin-bottom: .5rem; }
+        nav.pdoc summary { cursor: pointer; font-weight: bold; }
+        nav.pdoc details ul { margin: 0 0 0 calc(0px - var(--pad)); }
+        nav.pdoc [aria-current] { font-weight: bold; }
+    </style>
+{% endblock %}
+{% block module_list_link %}{% endblock %}
+{% block nav_submodules %}
+    <h2>Documentation</h2>
+    {% for group, entries in menu.items() %}
+        <details{% if page in entries | map(attribute=0) %} open{% endif %}>
+            <summary>{{ group }}</summary>
+            <ul>
+                {% for name, anchor in entries %}
+                    <li><a href="{{ relative_link(page, name) }}{{ anchor or ("#" if name == page) }}"
+                        {%- if name == page and not anchor %} aria-current="page"{% endif %}>
+                        {{- name if anchor else titles[name] }}</a></li>
+                {% endfor %}
+            </ul>
+        </details>
+    {% endfor %}
+{% endblock %}
+{% block module_contents %}
+    {% if page in all_modules %}<h1 id="api">API reference</h1>{% endif %}
+    {{ super() }}
+{% endblock %}
+{% macro module_name() %}
+    {% if titles[module.modulename] == module.modulename %}{{ default_module_name() }}{% endif %}
+{% endmacro %}
+{% macro is_public(doc) %}
+    {% if doc.kind == "module" %}
+        true
+    {% elif doc.name.startswith("__") and doc.name != "__init__" %}
+        {# `__version__` and similar: the version is in the footer. #}
+    {% elif doc.kind == "variable" and doc.qualname.startswith("codes.") and doc.name.islower() %}
+        {# `codes.ok` repeats `codes.OK`. #}
+    {% else %}
+        {{ default_is_public(doc) }}
+    {% endif %}
+{% endmacro %}

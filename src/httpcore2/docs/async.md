@@ -200,14 +200,3 @@ async def main():
 
 anyio.run(main)
 ```
-
----
-
-# Reference
-
-## `httpcore2.AsyncConnectionPool`
-
-::: httpcore2.AsyncConnectionPool
-    handler: python
-    rendering:
-        show_source: False

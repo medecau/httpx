@@ -2,4 +2,8 @@
 
 set -x
 
-uv run zensical serve -f mkdocs.yml
+uv run python scripts/build_docs.py
+
+if [ -z "$GITHUB_ACTIONS" ]; then
+    uv run python -m http.server -b 127.0.0.1 -d site
+fi

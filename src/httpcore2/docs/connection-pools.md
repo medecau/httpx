@@ -16,7 +16,7 @@ print(r)
 # <Response [200]>
 ```
 
-Connection pools support the same `.request()` and `.stream()` APIs [as described in the Quickstart](../quickstart).
+Connection pools support the same `.request()` and `.stream()` APIs [as described in the Quickstart](quickstart.md).
 
 We can observe the benefits of connection pooling with a simple script like so:
 
@@ -120,14 +120,3 @@ finally:
 Connection pools are designed to be thread-safe. Similarly, when using `httpcore2` in an async context connection pools are task-safe.
 
 This means that you can have a single connection pool instance shared by multiple threads.
-
----
-
-# Reference
-
-## `httpcore2.ConnectionPool`
-
-::: httpcore2.ConnectionPool
-    handler: python
-    rendering:
-        show_source: False

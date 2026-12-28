@@ -1,7 +1,3 @@
----
-template: pyodide.html
----
-
 # Emscripten Support
 
 httpx2 has support for running on WebAssembly / Emscripten using
@@ -37,23 +33,3 @@ Setting any of the transport options that depend on these features (`verify`,
 `cert`, `http2`, `limits`, `proxy`, `uds`, `local_address`, `retries`, or
 `socket_options`) will emit a `UserWarning` and the option will be silently
 ignored.
-
-## Try it in your browser
-
-Use the following live example to test httpx2 in your web browser. You can
-change the code below and hit run again to test different features or web
-addresses.
-
-<div id="pyodide_editor">
-import httpx2
-from js import document
-print("Sending response using httpx2 in the browser:")
-print("--------------------------------------------")
-r = httpx2.get(document.location.origin)
-print("Status = ", r.status_code)
-print("Response = ", r.text[:50], "...")
-</div>
-
-<div id="pyodide_output"></div>
-
-<div id="pyodide_buttons"></div>

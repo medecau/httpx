@@ -1,14 +1,18 @@
-!!! hint
-    If you are coming from Requests, `httpx2.Client()` is what you can use instead of `requests.Session()`.
+# Clients
+
+> [!TIP]
+> If you are coming from Requests, `httpx2.Client()` is what you can use instead of `requests.Session()`.
 
 ## Why use a Client?
 
-!!! note "TL;DR"
-    If you do anything more than experimentation, one-off scripts, or prototypes, then you should use a `Client` instance.
+> [!NOTE]
+> **TL;DR**
+>
+> If you do anything more than experimentation, one-off scripts, or prototypes, then you should use a `Client` instance.
 
 **More efficient usage of network resources**
 
-When you make requests using the top-level API as documented in the [Quickstart](../quickstart.md) guide, HTTPX has to establish a new connection _for every single request_ (connections are not reused). As the number of requests to a host increases, this quickly becomes inefficient.
+When you make requests using the top-level API as documented in the [Quickstart](../quickstart.md) guide, HTTPX has to establish a new connection *for every single request* (connections are not reused). As the number of requests to a host increases, this quickly becomes inefficient.
 
 On the other hand, a `Client` instance uses [HTTP connection pooling](https://en.wikipedia.org/wiki/HTTP_persistent_connection). This means that when you make several requests to the same host, the `Client` will reuse the underlying TCP connection, instead of recreating one for every single request.
 
@@ -76,7 +80,7 @@ For example, to send a request with custom headers:
 
 Clients allow you to apply configuration to all outgoing requests by passing parameters to the `Client` constructor.
 
-For example, to apply a set of custom headers _on every request_:
+For example, to apply a set of custom headers *on every request*:
 
 ```pycon
 >>> url = 'http://httpbin.org/headers'
@@ -138,13 +142,13 @@ For example, `base_url` allows you to prepend an URL to all outgoing requests:
 URL('http://httpbin.org/headers')
 ```
 
-For a list of all available client parameters, see the [`Client`](../api.md#client) API reference.
+For a list of all available client parameters, see `httpx2.Client`.
 
 ---
 
 ## Request instances
 
-For maximum control on what gets sent over the wire, HTTPX supports building explicit [`Request`](../api.md#request) instances:
+For maximum control on what gets sent over the wire, HTTPX supports building explicit `httpx2.Request` instances:
 
 ```python
 request = httpx2.Request("GET", "https://example.com")
@@ -310,8 +314,8 @@ A content-type in these headers takes priority over the third element.
 }
 ```
 
-!!! tip
-    It is safe to upload large files this way. File uploads are streaming by default, meaning that only one chunk will be loaded into memory at a time.
+> [!TIP]
+> It is safe to upload large files this way. File uploads are streaming by default, meaning that only one chunk will be loaded into memory at a time.
 
  Non-file data fields can be included in the multipart form using by passing them to `data=...`.
 

@@ -1,3 +1,5 @@
+# Authentication
+
 Authentication can either be included on a per-request basis...
 
 ```pycon
@@ -182,7 +184,7 @@ class MyCustomAuth(httpx2.Auth):
         ...
 ```
 
-If you _do_ need to perform I/O other than HTTP requests, such as accessing a disk-based cache, or you need to use concurrency primitives, such as locks, then you should override `.sync_auth_flow()` and `.async_auth_flow()` (instead of `.auth_flow()`). The former will be used by `httpx2.Client`, while the latter will be used by `httpx2.AsyncClient`.
+If you *do* need to perform I/O other than HTTP requests, such as accessing a disk-based cache, or you need to use concurrency primitives, such as locks, then you should override `.sync_auth_flow()` and `.async_auth_flow()` (instead of `.auth_flow()`). The former will be used by `httpx2.Client`, while the latter will be used by `httpx2.AsyncClient`.
 
 ```python
 import asyncio

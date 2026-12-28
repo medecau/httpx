@@ -143,21 +143,3 @@ with httpcore2.stream('GET', 'https://example.com') as response:
         raise Exception("Response too large.")
     response.read()  # `response.content` is now available.
 ```
-
----
-
-# Reference
-
-## `httpcore2.request()`
-
-::: httpcore2.request
-    handler: python
-    rendering:
-        show_source: False
-
-## `httpcore2.stream()`
-
-::: httpcore2.stream
-    handler: python
-    rendering:
-        show_source: False

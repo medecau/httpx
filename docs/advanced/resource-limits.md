@@ -1,3 +1,5 @@
+# Resource Limits
+
 You can control the connection pool size using the `limits` keyword
 argument on the client. It takes instances of `httpx2.Limits` which define:
 

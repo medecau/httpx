@@ -101,7 +101,7 @@ b'<!doctype html>\n<html>\n<head>\n<title>Example Domain</title>...'
 Any `gzip` and `deflate` HTTP response encodings will automatically
 be decoded for you. If `brotli` or `brotlicffi` is installed, then the `brotli` response
 encoding will be supported. The `zstd` response encoding is supported
-on Python 3.14+ via the stdlib [`compression.zstd`][] module when it is
+on Python 3.14+ via the stdlib [`compression.zstd`](https://docs.python.org/3/library/compression.zstd.html) module when it is
 available; on Python 3.13 and below it requires the `backports.zstd` package.
 
 For example, to create an image from binary data returned by a request, you can use the following code:
@@ -428,17 +428,19 @@ with additional API for accessing cookies by their domain or path.
 {'cookies': {'cookie_on_domain': 'hello, there!'}}
 ```
 
-!!! note "Long request paths are shortened for cookie matching"
-    Cookies are matched against the scheme, host, and path of the request URL. Userinfo, the query string, and
-    the fragment play no part, so `http://user:pass@example.org/` and `http://example.org/` share cookies.
-
-    For long request paths, HTTPX2 gives the jar only the leading directories that fit in 1024 raw bytes,
-    plus their closing `/`. The jar escapes that prefix before matching it against cookie paths. This
-    bounds the work without imposing a 1024-byte limit on stored cookie paths.
-
-    A response to a URL whose directory is longer than 1024 bytes sets no cookies. A cookie with no `Path` is
-    scoped to the directory of the request. Scoping it to a shorter parent instead would send it to more URLs
-    than the server intended.
+> [!NOTE]
+> **Long request paths are shortened for cookie matching**
+>
+> Cookies are matched against the scheme, host, and path of the request URL. Userinfo, the query string, and
+> the fragment play no part, so `http://user:pass@example.org/` and `http://example.org/` share cookies.
+>
+> For long request paths, HTTPX2 gives the jar only the leading directories that fit in 1024 raw bytes,
+> plus their closing `/`. The jar escapes that prefix before matching it against cookie paths. This
+> bounds the work without imposing a 1024-byte limit on stored cookie paths.
+>
+> A response to a URL whose directory is longer than 1024 bytes sets no cookies. A cookie with no `Path` is
+> scoped to the directory of the request. Scoping it to a shorter parent instead would send it to more URLs
+> than the server intended.
 
 ## Redirection and History
 
@@ -569,4 +571,4 @@ except httpx2.HTTPStatusError as exc:
     print(f"Error response {exc.response.status_code} while requesting {exc.request.url!r}.")
 ```
 
-For a full list of available exceptions, see [Exceptions (API Reference)](exceptions.md).
+For a full list of available exceptions, see [Exceptions](exceptions.md).

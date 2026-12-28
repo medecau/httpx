@@ -22,8 +22,8 @@ To make asynchronous requests, you'll need an `AsyncClient`.
 <Response [200 OK]>
 ```
 
-!!! tip
-    Use [IPython](https://ipython.readthedocs.io/en/stable/) or Python with `python -m asyncio` to try this code interactively, as they support executing `async`/`await` expressions in the console.
+> [!TIP]
+> Use [IPython](https://ipython.readthedocs.io/en/stable/) or Python with `python -m asyncio` to try this code interactively, as they support executing `async`/`await` expressions in the console.
 
 ## API Differences
 
@@ -54,8 +54,8 @@ async with httpx2.AsyncClient() as client:
     ...
 ```
 
-!!! warning
-    In order to get the most benefit from connection pooling, make sure you're not instantiating multiple client instances - for example by using `async with` inside a "hot loop". This can be achieved either by having a single scoped client that's passed throughout wherever it's needed, or by having a single global client instance.
+> [!WARNING]
+> In order to get the most benefit from connection pooling, make sure you're not instantiating multiple client instances - for example by using `async with` inside a "hot loop". This can be achieved either by having a single scoped client that's passed throughout wherever it's needed, or by having a single global client instance.
 
 Alternatively, use `await client.aclose()` if you want to close a client explicitly:
 
@@ -102,8 +102,8 @@ async def home(request):
     return StreamingResponse(r.aiter_text(), background=BackgroundTask(r.aclose))
 ```
 
-!!! warning
-    When using this "manual streaming mode", it is your duty as a developer to make sure that `Response.aclose()` is called eventually. Failing to do so would leave connections open, most likely resulting in resource leaks down the line.
+> [!WARNING]
+> When using this "manual streaming mode", it is your duty as a developer to make sure that `Response.aclose()` is called eventually. Failing to do so would leave connections open, most likely resulting in resource leaks down the line.
 
 ### Streaming requests
 
@@ -170,8 +170,8 @@ async def main():
 trio.run(main)
 ```
 
-!!! important
-    The `trio` package must be installed to use the Trio backend.
+> [!IMPORTANT]
+> The `trio` package must be installed to use the Trio backend.
 
 
 ### [AnyIO](https://github.com/agronholm/anyio)
@@ -192,4 +192,4 @@ anyio.run(main, backend='trio')
 
 ## Calling into Python Web Apps
 
-For details on calling directly into ASGI applications, see [the `ASGITransport` docs](../advanced/transports#asgitransport).
+For details on calling directly into ASGI applications, see [the `ASGITransport` docs](advanced/transports.md#asgi-transport).

@@ -1,3 +1,5 @@
+# Timeouts
+
 HTTPX is careful to enforce timeouts everywhere by default.
 
 The default behavior is to raise a `TimeoutException` after 5 seconds of
