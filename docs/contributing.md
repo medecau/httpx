@@ -8,7 +8,7 @@ Most upstream changes are pulled in after review. Changes that mainly serve Pyda
 
 ## Reporting Bugs or Other Issues
 
-Issues and discussions are not enabled on this fork. If a bug also occurs in the upstream package, report it in the upstream [discussions](https://github.com/pydantic/httpx2/discussions), so that the fix reaches everyone.
+Report bugs and security problems as public [issues](https://github.com/medecau/httpx/issues). Security problems need no private report: this project practices full disclosure. The [threat model](https://github.com/medecau/httpx/blob/main/THREAT_MODEL.md) describes what counts as one.
 
 Try to be more descriptive as you can and in case of a bug report,
 provide as much information as possible like:
