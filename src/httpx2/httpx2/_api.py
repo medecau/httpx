@@ -67,6 +67,11 @@ def request(
 ) -> Response:
     """Sends an HTTP request.
 
+    Only use this function, and the other top-level functions such as `httpx2.get()`,
+    in a console or to make a small number of requests. Each call opens a new
+    connection. A `Client` reuses connections through a connection pool, and can
+    use HTTP/2 if created with `http2=True`.
+
     Parameters:
         method: HTTP method for the new `Request` object: `GET`, `OPTIONS`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`,
             or `QUERY`.

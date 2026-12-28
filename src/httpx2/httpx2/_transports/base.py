@@ -30,22 +30,19 @@ class BaseTransport:
 
         In order to properly release any network resources, the response
         stream should *either* be consumed immediately, with a call to
-        `response.stream.read()`, or else the `handle_request` call should
-        be followed with a try/finally block to ensuring the stream is
+        `response.read()`, or else the `handle_request` call should
+        be followed with a try/finally block to ensure the stream is
         always closed.
 
         Example usage:
 
-            with httpx2.HTTPTransport() as transport:
-                req = httpx2.Request(
-                    method=b"GET",
-                    url=(b"https", b"www.example.com", 443, b"/"),
-                    headers=[(b"Host", b"www.example.com")],
-                )
-                resp = transport.handle_request(req)
-                body = resp.stream.read()
-                print(resp.status_code, resp.headers, body)
-
+        ```python
+        with httpx2.HTTPTransport() as transport:
+            req = httpx2.Request("GET", "https://www.example.com/")
+            resp = transport.handle_request(req)
+            body = resp.read()
+            print(resp.status_code, resp.headers, body)
+        ```
 
         Takes a `Request` instance as the only argument.
 

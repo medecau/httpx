@@ -77,12 +77,14 @@ class Timeout:
 
     **Usage**:
 
+    ```python
     Timeout(None)               # No timeouts.
     Timeout(5.0)                # 5s timeout on all operations.
     Timeout(None, connect=5.0)  # 5s timeout on connect, no other timeouts.
     Timeout(5.0, connect=10.0)  # 10s timeout on connect. 5s timeout elsewhere.
     Timeout(5.0, pool=None)     # No timeout on acquiring connection from pool.
                                 # 5s timeout elsewhere.
+    ```
     """
 
     connect: float | None
@@ -173,6 +175,27 @@ class Limits:
 
 
 class Proxy:
+    """
+    A configuration of the proxy server.
+
+    ```pycon
+    >>> proxy = httpx2.Proxy("http://proxy.example.com:8030")
+    >>> client = httpx2.Client(proxy=proxy)
+    ```
+    """
+
+    url: URL
+    """The URL of the proxy server. Credentials in the URL are moved to `auth`."""
+
+    auth: tuple[str, str] | None
+    """The username and password for the proxy server, or `None`."""
+
+    headers: Headers
+    """Extra headers to send to an HTTP proxy. Not used for SOCKS proxies."""
+
+    ssl_context: ssl.SSLContext | None
+    """The SSL context for connecting to an `https` proxy, or `None` for the default one."""
+
     def __init__(
         self,
         url: URL | str,

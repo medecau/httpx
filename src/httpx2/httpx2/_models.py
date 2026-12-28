@@ -155,6 +155,12 @@ def _obfuscate_sensitive_headers(
 class Headers(MutableMapping[str, str]):
     """
     HTTP headers, as a case-insensitive multi-dict.
+
+    ```pycon
+    >>> headers = httpx2.Headers({"Content-Type": "application/json"})
+    >>> headers["content-type"]
+    'application/json'
+    ```
     """
 
     def __init__(
@@ -408,6 +414,28 @@ class Headers(MutableMapping[str, str]):
 
 
 class Request:
+    """
+    An HTTP request. Can be constructed explicitly for more control over exactly
+    what gets sent over the wire.
+
+    ```pycon
+    >>> request = httpx2.Request("GET", "https://example.org", headers={"host": "example.org"})
+    >>> response = client.send(request)
+    ```
+    """
+
+    method: str
+    """The HTTP method, in uppercase."""
+
+    url: URL
+    """The URL of the request."""
+
+    headers: Headers
+    """The HTTP headers of the request."""
+
+    extensions: dict[str, Any]
+    """Optional extra information for the transport, such as `"timeout"`."""
+
     def __init__(
         self,
         method: str,
@@ -488,6 +516,11 @@ class Request:
 
     @property
     def content(self) -> bytes:
+        """
+        The request body, as bytes.
+
+        Raises `RequestNotRead` if the body is a stream that has not been read.
+        """
         if not hasattr(self, "_content"):
             raise RequestNotRead()
         return self._content
@@ -536,6 +569,46 @@ class Request:
 
 
 class Response:
+    """
+    An HTTP response.
+    """
+
+    status_code: int
+    """The HTTP status code."""
+
+    headers: Headers
+    """The HTTP headers of the response."""
+
+    next_request: Request | None
+    """
+    The request that would follow a redirect, or `None`. The client sets it
+    when `follow_redirects=False` and a redirect is received.
+    """
+
+    extensions: dict[str, Any]
+    """Optional extra information from the transport, such as `"http_version"`."""
+
+    history: list[Response]
+    """
+    The redirects that were followed and the authentication challenges that were
+    answered to get this response, oldest first. Redirects that were followed
+    before an authentication challenge are not included.
+    """
+
+    is_closed: bool
+    """Whether the response has been closed."""
+
+    is_stream_consumed: bool
+    """Whether reading the response stream has started. The stream can only be read once."""
+
+    default_encoding: str | Callable[[bytes], str | None]
+    """
+    The encoding to use when the `Content-Type` header does not name a supported
+    one, or a callable that is given the content and returns the encoding. A
+    callable is used only once the body has been read: streamed text is decoded
+    as `utf-8` instead.
+    """
+
     def __init__(
         self,
         status_code: int,
@@ -558,7 +631,7 @@ class Response:
 
         # When follow_redirects=False and a redirect is received,
         # the client will set `response.next_request`.
-        self.next_request: Request | None = None
+        self.next_request = None
 
         self.extensions = {} if extensions is None else dict(extensions)
         self.history = [] if history is None else list(history)
@@ -603,6 +676,10 @@ class Response:
         """
         Returns the time taken for the complete request/response
         cycle to complete.
+
+        This is the time between sending the request and calling `close()` on
+        the response, which reading the whole body does automatically. Use
+        `response.elapsed.total_seconds()` to get the total elapsed seconds.
         """
         if not hasattr(self, "_elapsed"):
             stream_elapsed: datetime.timedelta | None = getattr(self.stream, "elapsed", None)
@@ -630,6 +707,9 @@ class Response:
 
     @property
     def http_version(self) -> str:
+        """
+        The HTTP version of the response: `"HTTP/2"`, `"HTTP/1.1"` or `"HTTP/1.0"`.
+        """
         try:
             http_version: bytes = self.extensions["http_version"]
         except KeyError:
@@ -639,6 +719,10 @@ class Response:
 
     @property
     def reason_phrase(self) -> str:
+        """
+        The reason phrase of the response, such as `"OK"`. If the transport did
+        not provide one, the standard phrase for the status code.
+        """
         try:
             reason_phrase: bytes = self.extensions["reason_phrase"]
         except KeyError:
@@ -655,12 +739,20 @@ class Response:
 
     @property
     def content(self) -> bytes:
+        """
+        The response body as bytes, with any content encoding such as gzip decoded.
+
+        Raises `ResponseNotRead` if the body has not been read.
+        """
         if not hasattr(self, "_content"):
             raise ResponseNotRead()
         return self._content
 
     @property
     def text(self) -> str:
+        """
+        The response body as a string, decoded using `encoding`.
+        """
         if not hasattr(self, "_text"):
             content = self.content
             if not content:
@@ -843,10 +935,17 @@ class Response:
         raise HTTPStatusError(message, request=request, response=self)
 
     def json(self, **kwargs: Any) -> Any:
+        """
+        Parse the response body as JSON and return the result.
+        Keyword arguments are passed on to `json.loads()`.
+        """
         return jsonlib.loads(self.content, **kwargs)
 
     @property
     def cookies(self) -> Cookies:
+        """
+        The cookies set by the `Set-Cookie` headers of the response.
+        """
         if not hasattr(self, "_cookies"):
             self._cookies = Cookies()
             self._cookies.extract_cookies(self)
@@ -935,6 +1034,11 @@ class Response:
                 yield chunk
 
     def iter_lines(self, max_line_length: int | None = DEFAULT_MAX_LINE_LENGTH) -> Iterator[str]:
+        """
+        A str-iterator over the lines of the decoded response content, without
+        their line endings. Raises `DecodingError` if a line is longer than
+        `max_line_length` characters. Use `None` for no limit.
+        """
         decoder = LineDecoder(max_line_length)
         with request_context(request=self._request):
             for text in self.iter_text():
@@ -1056,6 +1160,11 @@ class Response:
                 yield chunk
 
     async def aiter_lines(self, max_line_length: int | None = DEFAULT_MAX_LINE_LENGTH) -> AsyncIterator[str]:
+        """
+        A str-iterator over the lines of the decoded response content, without
+        their line endings. Raises `DecodingError` if a line is longer than
+        `max_line_length` characters. Use `None` for no limit.
+        """
         text_decoder = TextDecoder(encoding=self.encoding or "utf-8")
         line_decoder = LineDecoder(max_line_length)
         byte_stream = self.aiter_bytes()
@@ -1126,11 +1235,19 @@ class Response:
 class Cookies(MutableMapping[str, str]):
     """
     HTTP Cookies, as a mutable mapping.
+
+    ```pycon
+    >>> cookies = httpx2.Cookies()
+    >>> cookies.set("name", "value", domain="example.org")
+    ```
     """
+
+    jar: CookieJar
+    """The `http.cookiejar.CookieJar` that stores the cookies."""
 
     def __init__(self, cookies: CookieTypes | None = None) -> None:
         if cookies is None or isinstance(cookies, dict):
-            self.jar: CookieJar = IndexedCookieJar()
+            self.jar = IndexedCookieJar()
             if isinstance(cookies, dict):
                 for key, value in cookies.items():
                     self.set(key, value)

@@ -45,15 +45,6 @@ class WSGIByteStream(SyncByteStream):
 class WSGITransport(BaseTransport):
     """
     A custom transport that handles sending requests directly to an WSGI app.
-    The simplest way to use this functionality is to use the `app` argument.
-
-    ```
-    client = httpx2.Client(app=app)
-    ```
-
-    Alternatively, you can setup the transport instance explicitly.
-    This allows you to include any additional configuration arguments specific
-    to the WSGITransport class:
 
     ```
     transport = httpx2.WSGITransport(
@@ -66,9 +57,11 @@ class WSGITransport(BaseTransport):
 
     Arguments:
         app: The WSGI application.
-        raise_app_exceptions: Boolean indicating if exceptions in the application
-            should be raised. Default to `True`. Can be set to `False` for use cases
-            such as testing the content of a client 500 response.
+        raise_app_exceptions: Boolean indicating if exceptions that the application
+            passes to `start_response` as `exc_info` should be raised. Default to
+            `True`. Can be set to `False` for use cases such as testing the content of
+            a client 500 response. Any other exception in the application is always
+            raised.
         script_name: The root path on which the WSGI application should be mounted.
         remote_addr: A string indicating the client IP of incoming requests.
     """

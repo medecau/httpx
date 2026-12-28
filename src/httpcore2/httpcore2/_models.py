@@ -185,7 +185,7 @@ class URL:
     ```
 
     Using this second more explicit style allows integrations that are using
-    `httpcore` to pass through URLs that have already been parsed in order to use
+    `httpcore2` to pass through URLs that have already been parsed in order to use
     libraries such as `rfc-3986` rather than relying on the stdlib. It also ensures
     that URL parsing is treated identically at both the networking level and at any
     higher layers of abstraction.
@@ -226,7 +226,7 @@ class URL:
     host/port portion of the URL.
 
     For convenience, string-like arguments may be specified either as strings or
-    as bytes. However, once a request is being issue over-the-wire, the URL
+    as bytes. However, once a request is being issued over-the-wire, the URL
     components are always ultimately required to be a bytewise representation.
 
     In order to avoid any ambiguity over character encodings, when strings are used
@@ -317,7 +317,7 @@ class Request:
             method: The HTTP request method, either as a string or bytes.
                 For example: `GET`.
             url: The request URL, either as a `URL` instance, or as a string or bytes.
-                For example: `"https://www.example.com".`
+                For example: `"https://www.example.com"`.
             headers: The HTTP request headers.
             content: The content of the request body.
             extensions: A dictionary of optional extra information included on
@@ -360,7 +360,7 @@ class Response:
             headers: The HTTP response headers.
             content: The content of the response body.
             extensions: A dictionary of optional extra information included on
-                the responseself.Possible keys include `"http_version"`,
+                the response. Possible keys include `"http_version"`,
                 `"reason_phrase"`, and `"network_stream"`.
         """
         self.status: int = status

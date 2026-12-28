@@ -26,6 +26,33 @@ class AsyncRequestInterface:
         content: bytes | AsyncIterator[bytes] | None = None,
         extensions: Extensions | None = None,
     ) -> Response:
+        """
+        Send an HTTP request, returning the response.
+
+        The whole response body is read, and the response is closed, before this
+        returns. The body is then available as `response.content`. Use `stream()`
+        to read the body in parts instead.
+
+        A `Host` header is added unless `headers` includes one. If `content` is
+        given, and `headers` includes neither `Content-Length` nor
+        `Transfer-Encoding`, then `Content-Length` is added for bytes, and
+        `Transfer-Encoding: chunked` for an iterator.
+
+        Arguments:
+            method: The HTTP method for the request. Typically one of `"GET"`,
+                `"OPTIONS"`, `"HEAD"`, `"POST"`, `"PUT"`, `"PATCH"`, or `"DELETE"`.
+            url: The URL of the HTTP request. Either as an instance of `httpcore2.URL`,
+                or as str/bytes.
+            headers: The HTTP request headers. Either as a dictionary of str/bytes,
+                or as a list of two-tuples of str/bytes.
+            content: The content of the request body. Either as bytes,
+                or as an `AsyncIterator` of bytes.
+            extensions: A dictionary of optional extra information included on the request.
+                Possible keys include `"timeout"`.
+
+        Returns:
+            An instance of `httpcore2.Response`.
+        """
         # Strict type checking on our parameters.
         method = enforce_bytes(method, name="method")
         url = enforce_url(url, name="url")
@@ -58,6 +85,39 @@ class AsyncRequestInterface:
         content: bytes | AsyncIterator[bytes] | None = None,
         extensions: Extensions | None = None,
     ) -> AsyncGenerator[Response]:
+        """
+        Send an HTTP request, returning the response within a context manager.
+
+        ```python
+        async with pool.stream("GET", "https://www.example.com/") as response:
+            async for chunk in response.aiter_stream():
+                ...
+        ```
+
+        The response body is not read automatically. Either read all of it with
+        `await response.aread()`, or iterate over `response.aiter_stream()`. The
+        response is closed when the context manager exits.
+
+        A `Host` header is added unless `headers` includes one. If `content` is
+        given, and `headers` includes neither `Content-Length` nor
+        `Transfer-Encoding`, then `Content-Length` is added for bytes, and
+        `Transfer-Encoding: chunked` for an iterator.
+
+        Arguments:
+            method: The HTTP method for the request. Typically one of `"GET"`,
+                `"OPTIONS"`, `"HEAD"`, `"POST"`, `"PUT"`, `"PATCH"`, or `"DELETE"`.
+            url: The URL of the HTTP request. Either as an instance of `httpcore2.URL`,
+                or as str/bytes.
+            headers: The HTTP request headers. Either as a dictionary of str/bytes,
+                or as a list of two-tuples of str/bytes.
+            content: The content of the request body. Either as bytes,
+                or as an `AsyncIterator` of bytes.
+            extensions: A dictionary of optional extra information included on the request.
+                Possible keys include `"timeout"`.
+
+        Returns:
+            An instance of `httpcore2.Response`.
+        """
         # Strict type checking on our parameters.
         method = enforce_bytes(method, name="method")
         url = enforce_url(url, name="url")
@@ -117,8 +177,8 @@ class AsyncConnectionInterface(AsyncRequestInterface):
 
         While the connection is being established we may not yet know if it is going
         to result in an HTTP/1.1 or HTTP/2 connection. The connection should be
-        treated as being available, but might ultimately raise `NewConnectionRequired`
-        required exceptions if multiple requests are attempted over a connection
+        treated as being available, but might ultimately raise `ConnectionNotAvailable`
+        exceptions if multiple requests are attempted over a connection
         that ends up being established as HTTP/1.1.
         """
         raise NotImplementedError()  # pragma: no cover

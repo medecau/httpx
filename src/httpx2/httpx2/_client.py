@@ -1417,7 +1417,7 @@ class AsyncClient(BaseClient):
 
     ```python
     >>> async with httpx2.AsyncClient() as client:
-    >>>     response = await client.get('https://example.org')
+    ...     response = await client.get('https://example.org')
     ```
 
     **Parameters:**

@@ -111,7 +111,7 @@ async def _init_socks5_connection(
 
 class AsyncSOCKSProxy(AsyncConnectionPool):  # pragma: no cover
     """
-    A connection pool that sends requests via an HTTP proxy.
+    A connection pool that sends requests via a SOCKS proxy.
     """
 
     def __init__(
@@ -132,7 +132,9 @@ class AsyncSOCKSProxy(AsyncConnectionPool):  # pragma: no cover
 
         Parameters:
             proxy_url: The URL to use when connecting to the proxy server.
-                For example `"http://127.0.0.1:8080/"`.
+                For example `"socks5://127.0.0.1:1080/"`.
+            proxy_auth: Any proxy authentication as a two-tuple of
+                (username, password). May be either bytes or ascii-only str.
             ssl_context: An SSL context to use for verifying connections.
                 If not specified, the default `httpcore2.default_ssl_context()`
                 will be used.

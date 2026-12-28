@@ -67,6 +67,8 @@ class AsyncConnectionPool(AsyncRequestInterface):
             ssl_context: An SSL context to use for verifying connections.
                 If not specified, the default `httpcore2.default_ssl_context()`
                 will be used.
+            proxy: An `httpcore2.Proxy` to send the requests through. A SOCKS proxy
+                if its URL scheme is `socks5` or `socks5h`, otherwise an HTTP proxy.
             max_connections: The maximum number of concurrent HTTP connections that
                 the pool should allow. Any attempt to send a request on a pool that
                 would exceed this amount will block until a connection is available.

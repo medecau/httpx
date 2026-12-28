@@ -24,6 +24,17 @@ __all__ = ["URL", "Origin", "QueryParams"]
 
 class URL:
     """
+    A normalized, IDNA supporting URL.
+
+    ```pycon
+    >>> url = httpx2.URL("https://example.org/")
+    >>> url.host
+    'example.org'
+    ```
+
+    The components are available as properties:
+
+    ```python
     url = httpx2.URL("HTTPS://jo%40email.com:a%20secret@müller.de:1234/pa%20th?search=ab#anchorlink")
 
     assert url.scheme == "https"
@@ -38,12 +49,15 @@ class URL:
     assert url.query == b"search=ab"
     assert url.raw_path == b"/pa%20th?search=ab"
     assert url.fragment == "anchorlink"
+    ```
 
     The components of a URL are broken down like this:
 
+    ```
        https://jo%40email.com:a%20secret@müller.de:1234/pa%20th?search=ab#anchorlink
     [scheme]   [  username  ] [password] [ host ][port][ path ] [ query ] [fragment]
                [       userinfo        ] [   netloc   ][    raw_path    ]
+    ```
 
     Note that:
 
@@ -52,25 +66,31 @@ class URL:
     * `url.host` is normalized to always be lowercased. Internationalized domain
       names are represented in unicode, without IDNA encoding applied. For instance:
 
+      ```python
       url = httpx2.URL("http://中国.icom.museum")
       assert url.host == "中国.icom.museum"
       url = httpx2.URL("http://xn--fiqs8s.icom.museum")
       assert url.host == "中国.icom.museum"
+      ```
 
     * `url.raw_host` is normalized to always be lowercased, and is IDNA encoded.
 
+      ```python
       url = httpx2.URL("http://中国.icom.museum")
       assert url.raw_host == b"xn--fiqs8s.icom.museum"
       url = httpx2.URL("http://xn--fiqs8s.icom.museum")
       assert url.raw_host == b"xn--fiqs8s.icom.museum"
+      ```
 
     * `url.port` is either None or an integer. URLs that include the default port for
       "http", "https", "ws", "wss", and "ftp" schemes have their port
       normalized to `None`.
 
+      ```python
       assert httpx2.URL("http://example.com") == httpx2.URL("http://example.com:80")
       assert httpx2.URL("http://example.com").port is None
       assert httpx2.URL("http://example.com:80").port is None
+      ```
 
     * `url.userinfo` is raw bytes, without URL escaping. Usually you'll want to work
       with `url.username` and `url.password` instead, which handle the URL escaping.
@@ -180,6 +200,7 @@ class URL:
 
         Examples:
 
+        ```python
         url = httpx2.URL("http://www.EXAMPLE.org")
         assert url.host == "www.example.org"
 
@@ -194,6 +215,7 @@ class URL:
 
         url = httpx2.URL("http://[fe80::1%25en0]")
         assert url.host == "fe80::1%en0"
+        ```
         """
         host: str = self._uri_reference.host
 
@@ -210,6 +232,7 @@ class URL:
 
         Examples:
 
+        ```python
         url = httpx2.URL("http://www.EXAMPLE.org")
         assert url.raw_host == b"www.example.org"
 
@@ -221,6 +244,7 @@ class URL:
 
         url = httpx2.URL("https://[::ffff:192.168.0.1]")
         assert url.raw_host == b"::ffff:192.168.0.1"
+        ```
         """
         return self._uri_reference.host.encode("ascii")
 
@@ -235,8 +259,10 @@ class URL:
 
         For example:
 
+        ```python
         assert httpx2.URL("http://www.example.com") == httpx2.URL("http://www.example.com:80")
         assert httpx2.URL("http://www.example.com:80").port is None
+        ```
         """
         return self._uri_reference.port
 
@@ -258,8 +284,10 @@ class URL:
 
         For example:
 
+        ```python
         url = httpx2.URL("https://example.com/pa%20th")
         assert url.path == "/pa th"
+        ```
         """
         path = self._uri_reference.path or "/"
         return unquote(path)
@@ -275,8 +303,10 @@ class URL:
 
         For example:
 
+        ```python
         url = httpx2.URL("https://example.com/?filter=some%20search%20terms")
         assert url.query == b"filter=some%20search%20terms"
+        ```
         """
         query = self._uri_reference.query or ""
         return query.encode("ascii")
@@ -297,9 +327,11 @@ class URL:
 
         For example:
 
+        ```
         GET /users?search=some%20text HTTP/1.1
         Host: www.example.org
         Connection: close
+        ```
         """
         path = self._uri_reference.path or "/"
         if self._uri_reference.query is not None:
@@ -347,15 +379,24 @@ class URL:
     def copy_with(self, **kwargs: Any) -> URL:
         """
         Copy this URL, returning a new URL with some components altered.
-        Accepts the same set of parameters as the components that are made
-        available via properties on the `URL` class.
+        Accepts these keyword arguments:
+
+        * `scheme`, `username`, `password`, `host`, `path` and `fragment`, as `str`.
+        * `port`, as `int`.
+        * `userinfo`, `netloc`, `query` and `raw_path`, as `bytes`.
+        * `params`, which replaces the query, in any form that `QueryParams` accepts.
+
+        `None` removes a component. Passing only one of `username` and `password`
+        removes the other.
 
         For example:
 
+        ```python
         url = httpx2.URL("https://www.example.com").copy_with(
-            username="jo@gmail.com", password="a secret"
+            username="jo@email.com", password="a secret"
         )
         assert url == "https://jo%40email.com:a%20secret@www.example.com"
+        ```
         """
         return URL(self, **kwargs)
 
@@ -377,9 +418,11 @@ class URL:
 
         Eg.
 
+        ```python
         url = httpx2.URL("https://www.example.com/test")
         url = url.join("/new/path")
         assert url == "https://www.example.com/new/path"
+        ```
         """
         from urllib.parse import urljoin
 
@@ -443,6 +486,13 @@ class Origin:
     The scheme, host, and effective port of a URL.
 
     Origins are normalized, immutable, comparable, and hashable.
+
+    ```pycon
+    >>> httpx2.URL("https://example.org").origin == httpx2.URL("HTTPS://EXAMPLE.ORG:443").origin
+    True
+    >>> httpx2.URL("wss://[::1]/socket").origin
+    Origin(scheme='wss', host='::1', port=443)
+    ```
 
     See RFC 9110, Section 4.3.1: https://www.rfc-editor.org/rfc/rfc9110.html#name-uri-origin
     """
@@ -516,8 +566,10 @@ class QueryParams(Mapping[str, str]):
 
         Usage:
 
+        ```python
         q = httpx2.QueryParams("a=123&a=456&b=789")
         assert list(q.keys()) == ["a", "b"]
+        ```
         """
         return self._dict.keys()
 
@@ -528,8 +580,10 @@ class QueryParams(Mapping[str, str]):
 
         Usage:
 
+        ```python
         q = httpx2.QueryParams("a=123&a=456&b=789")
         assert list(q.values()) == ["123", "789"]
+        ```
         """
         return {k: v[0] for k, v in self._dict.items()}.values()
 
@@ -540,8 +594,10 @@ class QueryParams(Mapping[str, str]):
 
         Usage:
 
+        ```python
         q = httpx2.QueryParams("a=123&a=456&b=789")
         assert list(q.items()) == [("a", "123"), ("b", "789")]
+        ```
         """
         return {k: v[0] for k, v in self._dict.items()}.items()
 
@@ -551,8 +607,10 @@ class QueryParams(Mapping[str, str]):
 
         Usage:
 
+        ```python
         q = httpx2.QueryParams("a=123&a=456&b=789")
         assert list(q.multi_items()) == [("a", "123"), ("a", "456"), ("b", "789")]
+        ```
         """
         multi_items: list[tuple[str, str]] = []
         for k, v in self._dict.items():
@@ -566,8 +624,10 @@ class QueryParams(Mapping[str, str]):
 
         Usage:
 
+        ```python
         q = httpx2.QueryParams("a=123&a=456&b=789")
         assert q.get("a") == "123"
+        ```
         """
         if key in self._dict:
             return self._dict[str(key)][0]
@@ -579,8 +639,10 @@ class QueryParams(Mapping[str, str]):
 
         Usage:
 
+        ```python
         q = httpx2.QueryParams("a=123&a=456&b=789")
         assert q.get_list("a") == ["123", "456"]
+        ```
         """
         return list(self._dict.get(str(key), []))
 
@@ -590,9 +652,11 @@ class QueryParams(Mapping[str, str]):
 
         Usage:
 
+        ```python
         q = httpx2.QueryParams("a=123")
         q = q.set("a", "456")
         assert q == httpx2.QueryParams("a=456")
+        ```
         """
         q = QueryParams()
         q._dict = dict(self._dict)
@@ -605,9 +669,11 @@ class QueryParams(Mapping[str, str]):
 
         Usage:
 
+        ```python
         q = httpx2.QueryParams("a=123")
         q = q.add("a", "456")
         assert q == httpx2.QueryParams("a=123&a=456")
+        ```
         """
         q = QueryParams()
         q._dict = dict(self._dict)
@@ -620,9 +686,11 @@ class QueryParams(Mapping[str, str]):
 
         Usage:
 
+        ```python
         q = httpx2.QueryParams("a=123")
         q = q.remove("a")
         assert q == httpx2.QueryParams("")
+        ```
         """
         q = QueryParams()
         q._dict = dict(self._dict)
@@ -631,10 +699,11 @@ class QueryParams(Mapping[str, str]):
 
     def merge(self, params: QueryParamTypes | None = None) -> QueryParams:
         """
-        Return a new QueryParams instance, updated with.
+        Return a new QueryParams instance, updated with the given `params`.
 
         Usage:
 
+        ```python
         q = httpx2.QueryParams("a=123")
         q = q.merge({"b": "456"})
         assert q == httpx2.QueryParams("a=123&b=456")
@@ -642,6 +711,7 @@ class QueryParams(Mapping[str, str]):
         q = httpx2.QueryParams("a=123")
         q = q.merge({"a": "456", "b": "789"})
         assert q == httpx2.QueryParams("a=456&b=789")
+        ```
         """
         q = QueryParams(params)
         q._dict = {**self._dict, **q._dict}

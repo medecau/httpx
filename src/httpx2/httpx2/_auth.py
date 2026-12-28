@@ -167,6 +167,10 @@ class NetRCAuth(Auth):
 
 
 class DigestAuth(Auth):
+    """
+    Uses HTTP Digest authentication, with the given username and password.
+    """
+
     # Hashes are resolved by name at use time, since FIPS builds may remove or block MD5.
     _ALGORITHM_TO_HASH_NAME: ClassVar[dict[str, str]] = {
         "MD5": "md5",
