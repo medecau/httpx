@@ -70,11 +70,7 @@ If you encounter issues when setting up proxies, please refer to our [Troublesho
 In addition to HTTP proxies, `httpcore2` also supports proxies using the SOCKS protocol.
 This is an optional feature that requires an additional third-party library be installed before use.
 
-You can install SOCKS support using `pip`:
-
-```shell
-pip install 'httpx2[socks]'
-```
+Install it with `httpx2[socks]` in the [install instructions](../index.md#installation).
 
 You can now configure a client to make requests via a proxy using the SOCKS protocol:
 

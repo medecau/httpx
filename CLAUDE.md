@@ -27,9 +27,9 @@ git fetch upstream main
 git log --oneline main..upstream/main
 ```
 
-`README.md` describes the fork, so keep its fork notice and installation section when upstream edits conflict with them. The fork deleted what served upstream's publishing and hosting: `.github/workflows/publish.yml`, the `deploy-docs` job in `main.yml`, `redirects/`, and `wrangler.toml`. Keep them deleted when upstream changes them.
+`README.md`, `docs/`, and the `httpcore2` docs describe the fork, so keep their fork notices, install commands, and version policy when upstream edits conflict with them. The fork deleted what served upstream's publishing and hosting: `.github/workflows/publish.yml`, the `deploy-docs` job in `main.yml`, `redirects/`, `wrangler.toml`, and `.github/ISSUE_TEMPLATE/`. Keep them deleted when upstream changes them.
 
-Dependents install from git and must declare both `httpx2` and `httpcore2`, because `httpx2` pins the exact `httpcore2` version built from the same commit. If another dependency requires `httpx2>=2`, a tagged fork version satisfies it. A capped requirement such as `httpx2<3` does not resolve; with uv, the dependent can bypass it with `override-dependencies = ["httpx2"]` under `[tool.uv]`.
+Dependents install from git and must declare both `httpx2` and `httpcore2`, because `httpx2` pins the exact `httpcore2` version built from the same commit. Installing only `httpx2` from its git URL fails with pip, and with uv it fails unless a cached build hides the problem, so test install instructions with an empty cache (`UV_CACHE_DIR=$(mktemp -d)`). If another dependency requires `httpx2>=2`, a tagged fork version satisfies it. A capped requirement such as `httpx2<3` does not resolve; with uv, the dependent can bypass it with `override-dependencies = ["httpx2"]` under `[tool.uv]`.
 
 ## Keep files current
 
@@ -40,7 +40,7 @@ When the code, a preference, or the direction of the project changes, update eve
 - Rewrite or remove outdated text instead of adding a correction next to it.
 - If a file has to stay outdated for now, tell the user and note it here.
 
-Still describing upstream instead of the fork: the install commands in `docs/`, `src/httpcore2/README.md`, and `src/httpcore2/docs/`; the introduction in `docs/index.md`; `docs/contributing.md`; the project URLs and maintainers in `src/*/pyproject.toml`; the reporting link in `THREAT_MODEL.md`; and `.github/ISSUE_TEMPLATE/`.
+Some references to upstream are correct and should stay: `authors` and the `LICENSE.md` files, issue and pull request links in changelogs, tests, and `benchmark/README.md`, the README links to the upstream documentation site, and the `pip install httpx2` example for library authors in `docs/migration.md`.
 
 ## Commands
 

@@ -17,8 +17,8 @@ theme:
           icon: 'material/lightbulb-outline'
           name: 'Switch to light mode'
 
-repo_name: pydantic/httpx2
-repo_url: https://github.com/pydantic/httpx2/
+repo_name: medecau/httpx
+repo_url: https://github.com/medecau/httpx/
 edit_uri: ""
 
 nav:

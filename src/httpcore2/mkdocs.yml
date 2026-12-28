@@ -1,8 +1,8 @@
 site_name: HTTPCore 2
 site_description: A minimal HTTP client for Python.
 
-repo_name: pydantic/httpx2
-repo_url: https://github.com/pydantic/httpx2/
+repo_name: medecau/httpx
+repo_url: https://github.com/medecau/httpx/
 
 nav:
     - Introduction: 'index.md'

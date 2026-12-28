@@ -52,7 +52,6 @@ There are two widely used Python packages which both handle this functionality:
 Let's take a look at installing autodetection using one of these packages...
 
 ```shell
-pip install httpx2
 pip install chardet
 ```
 

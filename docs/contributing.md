@@ -1,24 +1,14 @@
 # Contributing
 
-Thank you for being interested in contributing to HTTPX2.
+This is an independent fork of [pydantic/httpx2](https://github.com/pydantic/httpx2), maintained for use as a dependency in other packages.
 
-Only collaborators can open pull requests.
-If you found a bug or want a feature, start a [discussion](https://github.com/pydantic/httpx2/discussions) instead.
+## What belongs in this fork
 
-There are many ways you can contribute to the project:
-
-- Try HTTPX2 and report the bugs you find in a [discussion](https://github.com/pydantic/httpx2/discussions)
-- Help other users in [discussions](https://github.com/pydantic/httpx2/discussions)
-- Point out gaps in the documentation
+Most upstream changes are pulled in after review. Changes that mainly serve Pydantic's business interests are left out, because they do not benefit a general-purpose HTTP package. The same applies to changes made directly in the fork.
 
 ## Reporting Bugs or Other Issues
 
-Found something that HTTPX2 should support?
-Stumbled upon some unexpected behaviour?
-
-Contributions should generally start out with [a discussion](https://github.com/pydantic/httpx2/discussions).
-Possible bugs and feature requests may be raised in the "Q&A" category. We can then
-determine if the discussion needs to be escalated into an "Issue" or not.
+Issues and discussions are not enabled on this fork. If a bug also occurs in the upstream package, report it in the upstream [discussions](https://github.com/pydantic/httpx2/discussions), so that the fix reaches everyone.
 
 Try to be more descriptive as you can and in case of a bug report,
 provide as much information as possible like:
@@ -40,18 +30,16 @@ Some possibly useful tips for narrowing down potential issues...
 
 ## Development
 
-*This section and the ones below are targeted at HTTPX2 collaborators.*
-
 Clone the repository:
 
 ```shell
-$ git clone https://github.com/pydantic/httpx2
+$ git clone https://github.com/medecau/httpx
 ```
 
 You can now install the project and its dependencies using:
 
 ```shell
-$ cd httpx2
+$ cd httpx
 $ scripts/install
 ```
 
@@ -68,10 +56,10 @@ $ scripts/test
 
 Any additional arguments will be passed to `pytest`. See the [pytest documentation](https://docs.pytest.org/en/latest/how-to/usage.html) for more information.
 
-For example, to run a single test script:
+Run on a subset, `scripts/test` fails its 100% coverage check. To run a single test script, use `pytest` directly:
 
 ```shell
-$ scripts/test tests/test_multipart.py
+$ uv run pytest tests/httpx2/test_multipart.py
 ```
 
 To run the code auto-formatting:
@@ -102,7 +90,7 @@ Once you've submitted your pull request, the test suite will automatically run, 
 If the test suite fails, you'll want to click through to the "Details" link, and try to identify why the test suite failed.
 
 <p align="center" style="margin: 0 0 10px">
-  <img src="https://raw.githubusercontent.com/pydantic/httpx2/main/docs/img/gh-actions-fail.png" alt='Failing PR commit status'>
+  <img src="https://raw.githubusercontent.com/medecau/httpx/main/docs/img/gh-actions-fail.png" alt='Failing PR commit status'>
 </p>
 
 Here are some common ways the test suite can fail:
@@ -110,7 +98,7 @@ Here are some common ways the test suite can fail:
 ### Check Job Failed
 
 <p align="center" style="margin: 0 0 10px">
-  <img src="https://raw.githubusercontent.com/pydantic/httpx2/main/docs/img/gh-actions-fail-check.png" alt='Failing GitHub action lint job'>
+  <img src="https://raw.githubusercontent.com/medecau/httpx/main/docs/img/gh-actions-fail-check.png" alt='Failing GitHub action lint job'>
 </p>
 
 This job failing means there is either a code formatting issue or type-annotation issue.
@@ -131,7 +119,7 @@ a variety of reasons like invalid markdown or missing configuration within `mkdo
 ### Python 3.X Job Failed
 
 <p align="center" style="margin: 0 0 10px">
-  <img src="https://raw.githubusercontent.com/pydantic/httpx2/main/docs/img/gh-actions-fail-test.png" alt='Failing GitHub action test job'>
+  <img src="https://raw.githubusercontent.com/medecau/httpx/main/docs/img/gh-actions-fail-test.png" alt='Failing GitHub action test job'>
 </p>
 
 This job failing means the unit tests failed or not all code paths are covered by unit tests.
@@ -147,30 +135,18 @@ message under the coverage report:
 
 ## Releasing
 
-*This section is targeted at HTTPX2 maintainers.*
+The fork is distributed through git only and is not published to PyPI.
 
-Before releasing a new version, create a pull request that includes:
+Versions follow [CalVer](https://calver.org/) in the form `YYYY.M.N`: the year, the month without a leading zero, and a release counter that starts at 0 each month. The version of both packages is read from the git tag by `uv-dynamic-versioning`, so there is no file to update.
 
-- **An update to the changelog**:
-    - We follow the format from [keepachangelog](https://keepachangelog.com/en/1.0.0/).
-    - [Compare](https://github.com/pydantic/httpx2/compare/) `main` with the tag of the latest release, and list all entries that are of interest to our users:
-        - Things that **must** go in the changelog: added, changed, deprecated or removed features, and bug fixes.
-        - Things that **should not** go in the changelog: changes to documentation, tests or tooling.
-        - Try sorting entries in descending order of impact / importance.
-        - Keep it concise and to-the-point. 🎯
-- **No version bump needed**: the version is derived automatically from git tags via `uv-dynamic-versioning`, so the tag is created with the release below.
+To release, run `scripts/test` on `main`, then create and push a signed tag:
 
-Once the release PR is merged, create a
-[new release](https://github.com/pydantic/httpx2/releases/new) including:
+```shell
+$ git tag -s v2027.1.0 -m "Version 2027.1.0"
+$ git push origin v2027.1.0
+```
 
-- Tag version like `0.13.3`.
-- Release title `Version 0.13.3`
-- Description copied from the changelog.
-
-Once created this release will be automatically uploaded to PyPI.
-
-If something goes wrong with the PyPI job the release can be published using the
-`scripts/publish` script.
+Do not push upstream's `v2.x` tags to the fork. The nearest tag sets the version, so they would move it backwards.
 
 ## Development proxy setup
 
@@ -199,8 +175,8 @@ UI options.
 
 At this point the server is ready to start serving requests, you'll need to
 configure HTTPX2 as described in the
-[proxy section](https://pydantic.dev/docs/httpx2/advanced/proxies/#http-proxies) and
-the [SSL certificates section](https://pydantic.dev/docs/httpx2/advanced/ssl/),
+[proxy section](advanced/proxies.md#http-proxies) and
+the [SSL certificates section](advanced/ssl.md),
 this is where our previously generated `client.pem` comes in:
 
 ```python

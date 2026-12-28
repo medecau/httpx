@@ -2,11 +2,7 @@
 
 [WebSockets][mdn] provide a full-duplex communication channel between the client and the server over a single long-lived connection, allowing both sides to send messages at any time. HTTPX has native support for them through `client.websocket()`.
 
-WebSocket support requires the optional `wsproto` dependency:
-
-```shell
-pip install 'httpx2[ws]'
-```
+WebSocket support requires the optional `wsproto` dependency. Install it with `httpx2[ws]` in the [install instructions](index.md#installation).
 
 ## Opening a session
 

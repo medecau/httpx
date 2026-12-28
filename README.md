@@ -32,14 +32,7 @@ The package names, import names, and API are the same as upstream. The version n
 '<!doctype html>\n<html>\n<head>\n<title>Example Domain</title>...'
 ```
 
-Or, using the command-line client.
-
-```shell
-# The command line client is an optional dependency.
-uv pip install 'httpx2[cli] @ git+https://github.com/medecau/httpx#subdirectory=src/httpx2'
-```
-
-Which now allows us to use HTTPX2 directly from the command-line:
+Or, use the command-line client. It is an optional dependency, so [install](#installation) `httpx2[cli]`:
 
 ```shell
 httpx2 --help
@@ -118,7 +111,7 @@ To find out about tools that integrate with HTTPX, see [Third Party Packages](ht
 
 ## Contribute
 
-To contribute to HTTPX2 itself, see the upstream [Contributing Guide](https://pydantic.dev/docs/httpx2/community/contributing/).
+See the [Contributing Guide](https://github.com/medecau/httpx/blob/main/docs/contributing.md).
 
 ## Dependencies
 
@@ -146,4 +139,4 @@ inspiration around the lower-level networking details.
 
 ---
 
-<p align="center"><i>HTTPX2 is <a href="https://github.com/pydantic/httpx2/blob/main/LICENSE.md">BSD licensed</a> code.<br/>Designed & crafted with care.</i><br/>&mdash; 🦋 &mdash;</p>
+<p align="center"><i>HTTPX2 is <a href="https://github.com/medecau/httpx/blob/main/LICENSE.md">BSD licensed</a> code.<br/>Designed & crafted with care.</i><br/>&mdash; 🦋 &mdash;</p>

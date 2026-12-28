@@ -25,11 +25,7 @@ It is possible that a future version of `httpx2` may enable HTTP/2 support by de
 
 If you're issuing highly concurrent requests you might want to consider
 trying out our HTTP/2 support. You can do so by first making sure to install
-the optional HTTP/2 dependencies...
-
-```shell
-pip install 'httpx2[http2]'
-```
+the optional HTTP/2 dependencies, with `httpx2[http2]` in the [install instructions](index.md#installation).
 
 And then instantiating a client with HTTP/2 support enabled:
 

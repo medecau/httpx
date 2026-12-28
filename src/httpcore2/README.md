@@ -1,7 +1,6 @@
 # HTTPCore 2
 
-[![Test Suite](https://github.com/pydantic/httpx2/workflows/Test%20Suite/badge.svg)](https://github.com/pydantic/httpx2/actions)
-[![Package version](https://badge.fury.io/py/httpcore2.svg)](https://pypi.org/project/httpcore2/)
+> This package is part of an independent fork of [pydantic/httpx2](https://github.com/pydantic/httpx2). It is not published to PyPI: `pip install httpcore2` installs the upstream package.
 
 > *Do one thing, and do it well.*
 
@@ -28,13 +27,13 @@ Some things HTTPCore 2 does do:
 For HTTP/1.1 only support, install with:
 
 ```shell
-pip install httpcore2
+pip install 'httpcore2 @ git+https://github.com/medecau/httpx#subdirectory=src/httpcore2'
 ```
 
 There are also a number of optional extras available...
 
 ```shell
-pip install 'httpcore2[asyncio,trio,http2,socks]'
+pip install 'httpcore2[asyncio,trio,http2,socks] @ git+https://github.com/medecau/httpx#subdirectory=src/httpcore2'
 ```
 
 ## Sending requests
@@ -65,7 +64,7 @@ http = httpcore2.ConnectionPool()
 response = http.request("GET", "https://www.example.com/")
 ```
 
-Once you're ready to get going, [head over to the documentation](https://github.com/pydantic/httpx2/tree/main/src/httpcore2/docs).
+Once you're ready to get going, [head over to the documentation](https://github.com/medecau/httpx/tree/main/src/httpcore2/docs).
 
 ## Motivation
 
@@ -89,19 +88,19 @@ The `httpcore2` package has the following dependencies...
 
 And the following optional extras...
 
-* `anyio` - Required by `pip install 'httpcore2[asyncio]'`.
-* `trio` - Required by `pip install 'httpcore2[trio]'`.
-* `h2` - Required by `pip install 'httpcore2[http2]'`.
-* `socksio` - Required by `pip install 'httpcore2[socks]'`.
+* `anyio` - Required by `httpcore2[asyncio]`.
+* `trio` - Required by `httpcore2[trio]`.
+* `h2` - Required by `httpcore2[http2]`.
+* `socksio` - Required by `httpcore2[socks]`.
 
 ## Versioning
 
-We use [SEMVER for our versioning policy](https://semver.org/).
+Versions follow [CalVer](https://calver.org/) in the form `YYYY.M.N`, set by git tags. They are the same for `httpcore2` and `httpx2`, and `N` counts the releases in that month from 0.
 
-For changes between package versions please see our [project changelog](CHANGELOG.md).
+For upstream changes included in the fork, see the [changelog](CHANGELOG.md).
 
-We recommend pinning your requirements either the most current major version, or a more specific version range:
+To pin a release, add its tag before `#subdirectory`:
 
 ```shell
-pip install 'httpcore2==2.*'
+pip install 'httpcore2 @ git+https://github.com/medecau/httpx@vYYYY.M.N#subdirectory=src/httpcore2'
 ```

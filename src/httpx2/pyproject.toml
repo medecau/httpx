@@ -20,7 +20,7 @@ authors = [
     { name = "Tom Christie", email = "tom@tomchristie.com" },
 ]
 maintainers = [
-    { name = "Pydantic Services Inc.", email = "engineering@pydantic.dev" }
+    { name = "Pedro Rodrigues" }
 ]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
@@ -80,9 +80,9 @@ zstd = [
 httpx2 = "httpx2._main:main"
 
 [project.urls]
-Changelog = "https://github.com/pydantic/httpx2/blob/main/src/httpx2/CHANGELOG.md"
-Homepage = "https://github.com/pydantic/httpx2"
-Source = "https://github.com/pydantic/httpx2"
+Changelog = "https://github.com/medecau/httpx/blob/main/src/httpx2/CHANGELOG.md"
+Homepage = "https://github.com/medecau/httpx"
+Source = "https://github.com/medecau/httpx"
 
 [tool.hatch.build.targets.sdist]
 include = ["/httpx2", "/CHANGELOG.md"]
@@ -108,8 +108,8 @@ path = "CHANGELOG.md"
 pattern = "\n(## [0-9].+?)(?=\n## |$)"
 
 [[tool.hatch.metadata.hooks.fancy-pypi-readme.fragments]]
-text = "\n---\n\n[Full changelog](https://github.com/pydantic/httpx2/blob/main/src/httpx2/CHANGELOG.md)\n"
+text = "\n---\n\n[Full changelog](https://github.com/medecau/httpx/blob/main/src/httpx2/CHANGELOG.md)\n"
 
 [[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
 pattern = 'src="(docs/img/.*?)"'
-replacement = 'src="https://raw.githubusercontent.com/pydantic/httpx2/main/\1"'
+replacement = 'src="https://raw.githubusercontent.com/medecau/httpx/main/\1"'

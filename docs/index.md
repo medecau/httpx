@@ -2,28 +2,18 @@
 title: HTTPX2
 ---
 
-[![Test Suite](https://github.com/pydantic/httpx2/workflows/Test%20Suite/badge.svg)](https://github.com/pydantic/httpx2/actions)
-[![Package version](https://badge.fury.io/py/httpx2.svg)](https://pypi.org/project/httpx2/)
-[![Join Slack](https://img.shields.io/badge/Slack-Join%20Slack-4A154B?logo=slack)](https://pydantic.dev/docs/logfire/join-slack/)
-
 *A next-generation HTTP client for Python.*
 
 HTTPX2 is a fully featured HTTP client for Python, which provides sync and async APIs, support for both HTTP/1.1 and HTTP/2, and native support for WebSockets.
 
 !!! note
-    HTTPX2 is a continuation of the wonderful work started by [@lovelydinosaur](https://github.com/lovelydinosaur) and the broader HTTPX community. We're enormously grateful for everything that has gone into HTTPX over the years - it has been a foundational piece of the modern Python ecosystem, and this project would not exist without it.
+    This is an independent fork of [pydantic/httpx2](https://github.com/pydantic/httpx2), maintained for use as a dependency in other packages. It is not published to PyPI: `pip install httpx2` installs the upstream package.
 
-    With HTTPX itself seeing limited activity recently, Pydantic is picking up stewardship under the HTTPX2 name so that users have a reliably maintained path forward - including timely security updates for a library that sits in the critical path of so many production systems. Our aim is to honour the original project's design, keep it stable for everyone relying on it, and continue evolving it carefully. Thank you to [@lovelydinosaur](https://github.com/lovelydinosaur) and every past contributor for laying such a strong foundation. 💙
+    HTTPX2 is Pydantic's continuation of [HTTPX](https://github.com/encode/httpx), started by [@lovelydinosaur](https://github.com/lovelydinosaur) and the HTTPX community. This fork exists thanks to the work of all of them.
 
 ---
 
-Install HTTPX2 using pip:
-
-```shell
-pip install httpx2
-```
-
-Now, let's get started:
+[Install this fork](#installation), then get started:
 
 ```pycon
 >>> import httpx2
@@ -38,14 +28,7 @@ Now, let's get started:
 '<!doctype html>\n<html>\n<head>\n<title>Example Domain</title>...'
 ```
 
-Or, using the command-line client.
-
-```shell
-# The command line client is an optional dependency.
-pip install 'httpx2[cli]'
-```
-
-Which now allows us to use HTTPX2 directly from the command-line:
+Or, use the command-line client. It is an optional dependency, so [install](#installation) `httpx2[cli]`:
 
 ```shell
 httpx2 --help
@@ -119,20 +102,27 @@ inspiration around the lower-level networking details.
 
 ## Installation
 
-Install with pip:
+The repository contains two packages, `httpx2` and `httpcore2`, and each `httpx2` build requires the `httpcore2` build from the same commit. Declare both, from the same revision.
 
-```shell
-pip install httpx2
+With uv, in the `pyproject.toml` of the package that depends on them:
+
+```toml
+[project]
+dependencies = ["httpx2", "httpcore2"]
+
+[tool.uv.sources]
+httpx2 = { git = "https://github.com/medecau/httpx", subdirectory = "src/httpx2" }
+httpcore2 = { git = "https://github.com/medecau/httpx", subdirectory = "src/httpcore2" }
 ```
 
-Or, to include the optional HTTP/2 support, use:
+With pip:
 
 ```shell
-pip install 'httpx2[http2]'
+pip install \
+  'httpcore2 @ git+https://github.com/medecau/httpx#subdirectory=src/httpcore2' \
+  'httpx2 @ git+https://github.com/medecau/httpx#subdirectory=src/httpx2'
 ```
 
-To include the optional brotli and zstandard decoders support, use:
+For optional features, add the extra to `httpx2`, for example `httpx2[http2]`.
 
-```shell
-pip install 'httpx2[brotli,zstd]'
-```
+Releases are git tags with date-based versions ([CalVer](https://calver.org/)) in the form `vYYYY.M.N`, where `N` counts the releases in that month from 0. To pin one, add `tag = "vYYYY.M.N"` to both uv sources, or `@vYYYY.M.N` before `#subdirectory` in both pip URLs.

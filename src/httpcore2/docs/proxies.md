@@ -88,7 +88,11 @@ If you use proxies, keep in mind that the `httpcore2` package only supports prox
 
 The `httpcore2` package also supports proxies using the SOCKS5 protocol.
 
-Make sure to install the optional dependency using `pip install 'httpcore2[socks]'`.
+Make sure to install the optional dependency:
+
+```shell
+pip install 'httpcore2[socks] @ git+https://github.com/medecau/httpx#subdirectory=src/httpcore2'
+```
 
 The `SOCKSProxy` class should be using instead of a standard connection pool:
 

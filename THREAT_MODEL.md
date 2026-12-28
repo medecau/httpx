@@ -95,6 +95,7 @@ When used with default security settings, `httpx2` helps protect:
 
 ## Reporting Security Issues
 
-Please do not report suspected security vulnerabilities in public issues. Report them privately through
-[GitHub Security Advisories](https://github.com/pydantic/httpx2/security/advisories/new). File regular bugs as standard
-GitHub issues.
+Please do not report suspected security vulnerabilities in public. If the vulnerability also exists in the upstream
+package, report it privately through the upstream
+[GitHub Security Advisories](https://github.com/pydantic/httpx2/security/advisories/new). If it exists only in this fork,
+contact the maintainer, [@medecau](https://github.com/medecau), privately.

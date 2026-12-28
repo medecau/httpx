@@ -12,7 +12,7 @@ Let's see how to do it, step by step.
 
 If your application depends on `httpx` directly, the whole migration is:
 
-* Replace `httpx` with `httpx2` in your dependencies.
+* Replace `httpx` with `httpx2` in your dependencies. To use this fork, see [Installation](index.md#installation).
 * Replace `import httpx` with `import httpx2` in your code.
 
 ```python
@@ -227,4 +227,4 @@ A quick summary to review before you ship:
 * `httpx-sse` and `httpx-ws` dependencies dropped if you migrate to the built-in [SSE](sse.md) and [WebSockets](websockets.md) support.
 * Dependencies still importing `httpx`: either keep `httpx` installed for them, or call `alias_httpx()` at the top of your entrypoint.
 
-If you get stuck on something not covered here, open a [discussion](https://github.com/pydantic/httpx2/discussions) and we will help you out - and probably update this page too.
+If you get stuck on something not covered here, try the upstream [discussions](https://github.com/pydantic/httpx2/discussions).
