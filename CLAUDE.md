@@ -109,7 +109,7 @@ Some differences between the halves are deliberate, so check the comments and `g
 
 ## Documentation
 
-`scripts/build_docs.py` builds the site with [medecau/pdoc](https://github.com/medecau/pdoc). `uv.lock` pins the pdoc commit; `uv lock --upgrade-package pdoc` moves it. The API pages (`httpx2`, `httpx2.websockets`, `httpcore2`) come from the docstrings, and every Markdown file in `docs/` and `src/httpcore2/docs/` is a guide with its own page. The two `index.md` files open the `httpx2` and `httpcore2` pages. `.github/workflows/pages.yml` publishes the site to https://medecau.github.io/httpx/ on every push to `main`.
+`scripts/build_docs.py` builds the site with [medecau/pdoc](https://github.com/medecau/pdoc). `uv.lock` pins the pdoc commit; `uv lock --upgrade-package pdoc` moves it. The API pages (`httpx2`, `httpx2.websockets`, `httpcore2`) come from the docstrings, and every Markdown file in `docs/` and `src/httpcore2/docs/` is a guide with its own page. `docs/index.md` is the start page, and `src/httpcore2/docs/index.md` opens the `httpcore2` page. `.github/workflows/pages.yml` publishes the site to https://medecau.github.io/httpx/ on every push to `main`.
 
 - To add a guide, start it with a `# Title` and list it in `MENU` in the script. The page title and the menu entry come from the heading.
 - The build fails on broken links, anchors and images, guides missing from `MENU`, new pdoc warnings, and MkDocs markup. Write notes as `> [!NOTE]` instead of `!!! note`, use `*emphasis*` instead of `_emphasis_`, and replace `::: name` blocks with a mention of the full name in backticks, which pdoc links.

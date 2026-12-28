@@ -107,7 +107,7 @@ problems: list[str] = []
 def page_name(path: Path) -> str:
     """The module name under which a Markdown file is rendered. It also decides the URL."""
     if path == ROOT / "docs/index.md":
-        return "httpx2"
+        return "index"
     if path == ROOT / "src/httpcore2/docs/index.md":
         return "httpcore2"
     if path.is_relative_to(ROOT / "src/httpcore2/docs"):
@@ -283,6 +283,17 @@ def build() -> None:
         if name not in api:
             module.fullname = titles[name]  # shown in the search results
 
+    # Page, label and anchor of each menu entry. The introduction to `httpcore2` shares its page with the API.
+    menu_entries = {
+        group: [
+            (pages[ROOT / entry], titles[pages[ROOT / entry]], "")
+            if entry.endswith(".md")
+            else (entry, entry, "" if titles[entry] == entry else "#api")
+            for entry in entries
+        ]
+        for group, entries in MENU.items()
+    }
+
     # "mixed" adds a broken entry to the contents list for each heading that contains code or a link.
     markdown_extensions["header-ids"]["mixed"] = False
     pdoc.render.configure(
@@ -291,14 +302,7 @@ def build() -> None:
         show_source=False,
         template_directory=ROOT / "docs/templates",
     )
-    pdoc.render.env.globals.update(
-        titles=titles,
-        relative_link=relative_link,
-        menu={
-            group: [(pages[ROOT / entry], "") if entry.endswith(".md") else (entry, "#api") for entry in entries]
-            for group, entries in MENU.items()
-        },
-    )
+    pdoc.render.env.globals.update(titles=titles, relative_link=relative_link, menu=menu_entries)
     # A search result can appear on any page, where relative links and images would not work.
     to_html = pdoc.search.to_html
     pdoc.search.to_html = lambda text: re.sub(r"</?a\b[^>]*>|<img\b[^>]*>", "", to_html(text))
@@ -309,11 +313,6 @@ def build() -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(pdoc.render.html_module(module, api), "utf8")
     (SITE / "search.js").write_text(pdoc.render.search_index(documents), "utf8")
-    (SITE / "index.html").write_text(
-        '<!doctype html>\n<title>HTTPX2</title>\n<meta http-equiv="refresh" content="0; url=httpx2.html">\n'
-        '<a href="httpx2.html">HTTPX2</a>\n',
-        "utf8",
-    )
     shutil.copytree(ROOT / "docs/img", SITE / "guide/img")
     problems.extend(check(SITE))
 

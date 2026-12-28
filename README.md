@@ -105,7 +105,7 @@ For a run-through of all the basics, head over to the [QuickStart](https://medec
 
 For more advanced topics, see the [Advanced Usage](https://medecau.github.io/httpx/guide/advanced/clients.html) section, the [async support](https://medecau.github.io/httpx/guide/async.html) section, the [HTTP/2](https://medecau.github.io/httpx/guide/http2.html) section, or the [WebSockets](https://medecau.github.io/httpx/guide/websockets.html) section.
 
-The [API reference](https://medecau.github.io/httpx/httpx2.html#api) covers every public name.
+The [API reference](https://medecau.github.io/httpx/httpx2.html) covers every public name.
 
 To find out about tools that integrate with HTTPX, see [Third Party Packages](https://medecau.github.io/httpx/guide/third_party_packages.html).
 

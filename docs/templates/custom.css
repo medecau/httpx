@@ -1,0 +1,23 @@
+/* pdoc includes this file after its own styles. */
+
+/* The API pages are tall, so animated jumps take more than a second. */
+:root, main {
+    scroll-behavior: auto;
+}
+
+nav.pdoc details {
+    margin-bottom: .5rem;
+}
+
+nav.pdoc summary {
+    cursor: pointer;
+    font-weight: bold;
+}
+
+nav.pdoc details ul {
+    margin: 0 0 0 calc(0px - var(--pad));
+}
+
+nav.pdoc [aria-current] {
+    font-weight: bold;
+}

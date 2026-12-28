@@ -70,7 +70,7 @@ For a run-through of all the basics, head over to the [QuickStart](quickstart.md
 For more advanced topics, see the **Advanced** guides in the menu,
 the [async support](async.md) section, or the [HTTP/2](http2.md) section.
 
-The [API reference](#api) covers every public name. The WebSocket classes are in `httpx2.websockets`, and the transport underneath is in `httpcore2`.
+The API reference covers every public name. The client is in `httpx2`, the WebSocket classes are in `httpx2.websockets`, and the transport underneath is in `httpcore2`.
 
 To find out about tools that integrate with HTTPX2, see [Third Party Packages](third_party_packages.md).
 
