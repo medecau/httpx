@@ -27,9 +27,20 @@ git fetch upstream main
 git log --oneline main..upstream/main
 ```
 
-`README.md` describes the fork, so keep its fork notice and installation section when upstream edits conflict with them. `docs/` still describes the upstream project. The fork deleted what served upstream's publishing and hosting: `.github/workflows/publish.yml`, the `deploy-docs` job in `main.yml`, `redirects/`, and `wrangler.toml`. Keep them deleted when upstream changes them.
+`README.md` describes the fork, so keep its fork notice and installation section when upstream edits conflict with them. The fork deleted what served upstream's publishing and hosting: `.github/workflows/publish.yml`, the `deploy-docs` job in `main.yml`, `redirects/`, and `wrangler.toml`. Keep them deleted when upstream changes them.
 
 Dependents install from git and must declare both `httpx2` and `httpcore2`, because `httpx2` pins the exact `httpcore2` version built from the same commit. If another dependency requires `httpx2>=2`, a tagged fork version satisfies it. A capped requirement such as `httpx2<3` does not resolve; with uv, the dependent can bypass it with `override-dependencies = ["httpx2"]` under `[tool.uv]`.
+
+## Keep files current
+
+When the code, a preference, or the direction of the project changes, update every file that the change makes wrong, in the same commit. This includes preferences and decisions the user states in conversation, not only code changes.
+
+- Check `README.md`, this file, `AGENTS.md`, `THREAT_MODEL.md`, `docs/`, the package metadata in `src/*/pyproject.toml`, and `.github/`.
+- Search the repository for the old wording, command, or name before calling the work done.
+- Rewrite or remove outdated text instead of adding a correction next to it.
+- If a file has to stay outdated for now, tell the user and note it here.
+
+Still describing upstream instead of the fork: the install commands in `docs/`, `src/httpcore2/README.md`, and `src/httpcore2/docs/`; the introduction in `docs/index.md`; `docs/contributing.md`; the project URLs and maintainers in `src/*/pyproject.toml`; the reporting link in `THREAT_MODEL.md`; and `.github/ISSUE_TEMPLATE/`.
 
 ## Commands
 
