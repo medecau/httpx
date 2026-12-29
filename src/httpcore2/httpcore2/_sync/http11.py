@@ -10,6 +10,7 @@ from typing import Any, Self
 
 import h11
 
+from .. import _h11_patterns  # noqa: F401
 from .._backends.base import NetworkStream
 from .._exceptions import (
     ConnectionNotAvailable,
