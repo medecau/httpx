@@ -83,13 +83,18 @@ def test_read_and_write_one_tls_connection_in_two_threads(
 
 class ExclusiveSocket(socket.socket):
     """
-    Fails if two threads use it at once. The first write asks for incoming data, as a TLS connection may do.
+    Fails if two threads use it at once. The first write asks for incoming data, and the first read asks to send
+    some, as a TLS connection may do.
     """
 
     busy = False
+    reads = 0
     writes = 0
 
     def recv(self, *args: Any) -> bytes:
+        self.reads += 1
+        if self.reads == 1:
+            raise ssl.SSLWantWriteError()
         return self._exclusively(super().recv, *args)
 
     def send(self, *args: Any) -> int:
