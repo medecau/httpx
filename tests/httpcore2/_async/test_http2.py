@@ -496,6 +496,32 @@ async def test_http2_remote_max_streams_update() -> None:
 
 
 @pytest.mark.anyio
+async def test_http2_unknown_remote_settings_are_not_kept() -> None:
+    """
+    h2 walks over all the settings it keeps for each SETTINGS frame, so a server must not be able to add any.
+    """
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    stream = httpcore2.AsyncMockStream(
+        [
+            hyperframe.frame.SettingsFrame(
+                settings={**dict.fromkeys(range(100, 200), 1), hyperframe.frame.SettingsFrame.MAX_CONCURRENT_STREAMS: 7}
+            ).serialize(),
+            hyperframe.frame.HeadersFrame(
+                stream_id=1,
+                data=hpack.Encoder().encode([(b":status", b"200")]),
+                flags=["END_HEADERS", "END_STREAM"],
+            ).serialize(),
+        ]
+    )
+    async with httpcore2.AsyncHTTP2Connection(origin=origin, stream=stream) as conn:
+        response = await conn.request("GET", "https://example.com/")
+        assert response.status == 200
+        remote_settings = conn._h2_state.remote_settings
+        assert remote_settings.max_concurrent_streams == 7
+        assert not set(range(100, 200)) & set(remote_settings)
+
+
+@pytest.mark.anyio
 async def test_http2_remote_max_streams_omitted() -> None:
     """
     When the server's initial SETTINGS frame omits MAX_CONCURRENT_STREAMS,

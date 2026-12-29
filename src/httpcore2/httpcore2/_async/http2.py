@@ -34,6 +34,22 @@ class HTTPConnectionState(enum.IntEnum):
     CLOSED = 3
 
 
+class RemoteSettings(h2.settings.Settings):
+    """
+    The settings of the server, without the ones that HTTP/2 does not define.
+
+    RFC 9113, section 6.5.2, requires to ignore unknown settings. h2 4.4.1 keeps them all, and walks over
+    them for each SETTINGS frame, so 450 KB of frames could block the client for 12 seconds.
+    Remove this class once the minimum version of h2 has https://github.com/python-hyper/h2/commit/caff980.
+    """
+
+    KNOWN_SETTINGS = frozenset(h2.settings.SettingCodes)
+
+    def __setitem__(self, key: h2.settings.SettingCodes | int, value: int) -> None:
+        if key in self.KNOWN_SETTINGS:
+            super().__setitem__(key, value)
+
+
 class AsyncHTTP2Connection(AsyncConnectionInterface):
     READ_NUM_BYTES = 64 * 1024
     CONFIG = h2.config.H2Configuration(validate_inbound_headers=False)
@@ -48,6 +64,7 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
         self._network_stream = stream
         self._keepalive_expiry: float | None = keepalive_expiry
         self._h2_state = h2.connection.H2Connection(config=self.CONFIG)
+        self._h2_state.remote_settings = RemoteSettings(client=False)
         self._state = HTTPConnectionState.IDLE
         self._expire_at: float | None = None
         self._request_count = 0
