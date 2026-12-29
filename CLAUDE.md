@@ -19,6 +19,7 @@ Read `THREAT_MODEL.md` before changing TLS, redirects, proxies, request framing,
 - Leave out changes that serve Pydantic's business interests, such as promoting its products, preferring them over alternatives, or tying the package to its services. They do not benefit a generic HTTP package. Judge a change by what it does, not by who wrote it.
 - If a change mixes both, or it is unclear which side it falls on, ask the user.
 - Keep the package names, import names, and public API compatible with upstream. Keep the copyright notices in the `LICENSE.md` files.
+- Shut out dependency releases with known security problems in the minimum versions in `src/*/pyproject.toml`, not only in `uv.lock`, which dependents do not use. Keep the higher minimum when upstream's is lower.
 - Bugs and security problems are reported as public issues on `medecau/httpx` (full disclosure). Do not add a private channel, a `SECURITY.md` that asks for one, or an embargo, and do not send reports upstream. Conduct reports in `docs/code_of_conduct.md` stay confidential.
 
 To list upstream commits that are not in the fork (add the remote once with `git remote add --no-tags upstream https://github.com/pydantic/httpx2.git`; `--no-tags` keeps upstream's version tags out):
