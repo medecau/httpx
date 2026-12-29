@@ -48,7 +48,7 @@ def test_get_invalid_url(server: TestServer, url: str) -> None:
             client.get(url)
 
 
-@pytest.mark.parametrize("url", ["http://", "https:/example.org"])
+@pytest.mark.parametrize("url", ["http://", "https:/example.org", "ws:///chat", "wss:/example.org"])
 @pytest.mark.parametrize("base_url", ["", "https://www.example.com/"])
 def test_get_url_with_scheme_and_no_host(base_url: str, url: str) -> None:
     with httpx2.Client(base_url=base_url) as client:

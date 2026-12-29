@@ -371,7 +371,7 @@ class BaseClient:
         to create the URL used for the outgoing request.
         """
         merge_url = URL(url)
-        if merge_url.scheme in ("http", "https") and not merge_url.host:
+        if merge_url.scheme in ("http", "https", "ws", "wss") and not merge_url.host:
             raise InvalidURL(f"URL has a scheme but no host: {merge_url!r}")
         if not merge_url.scheme:
             # To merge URLs we always append to the base URL. To get this
