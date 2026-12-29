@@ -97,6 +97,8 @@ class SlowReadBackend(httpcore2.AsyncNetworkBackend):
         local_address: str | None = None,
         socket_options: Iterable[httpcore2.SOCKET_OPTION] | None = None,
     ) -> httpcore2.AsyncNetworkStream:
+        # Like a real connect, let other tasks run and then return without a cancellation point.
+        await anyio.lowlevel.cancel_shielded_checkpoint()
         return SlowReadStream(self._buffer)
 
 
@@ -161,6 +163,46 @@ async def test_connection_pool_cancellation_during_waiting_for_connection() -> N
             with anyio.move_on_after(0.01):
                 await pool.request("GET", "http://example.com")
             assert not pool.connections
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("http2", [False, True])
+async def test_connection_pool_cancellation_does_not_strand_connection(http2: bool) -> None:
+    """
+    Wherever a request is cancelled, the pool must not keep a connection that no request uses and that is not idle,
+    since nothing would ever remove it.
+    """
+    for checkpoints in range(130):
+        async with httpcore2.AsyncConnectionPool(
+            network_backend=SlowReadBackend([]), http1=not http2, http2=http2
+        ) as pool:
+            async with anyio.create_task_group() as task_group:
+                task_group.start_soon(pool.request, "GET", "http://example.com/")
+                for _ in range(checkpoints):
+                    await anyio.lowlevel.checkpoint()
+                task_group.cancel_scope.cancel()
+            assert all(connection.is_idle() for connection in pool.connections)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("anyio_backend", ["asyncio"])
+async def test_connection_pool_task_cancellation_during_response_close_trace() -> None:
+    """
+    `Task.cancel()` bypasses AnyIO's shielding. When it stops the clean-up of a connection, the pool closes it.
+    """
+
+    async def trace(name: str, info: dict[str, Any]) -> None:
+        if name == "http11.response_closed.started":
+            await anyio.sleep(999)
+
+    network_backend = SlowReadBackend([b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"])
+    async with httpcore2.AsyncConnectionPool(network_backend=network_backend) as pool:
+        request = asyncio.create_task(pool.request("GET", "http://example.com/", extensions={"trace": trace}))
+        await anyio.wait_all_tasks_blocked()
+        request.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await request
+        assert not pool.connections
 
 
 @pytest.mark.anyio
@@ -450,3 +492,38 @@ async def test_h2_timeout_during_response() -> None:
 
         assert not conn.is_closed()
         assert conn.is_idle()
+
+
+@pytest.mark.anyio
+async def test_h2_cancellation_during_handshake_keeps_stream_limit() -> None:
+    """
+    Wherever the first request on a connection is cancelled, only one stream may be open until the server has sent
+    its limit.
+    """
+
+    class SilentStream(httpcore2.AsyncMockStream):
+        async def write(self, buffer: bytes, timeout: float | None = None) -> None:
+            frame, _ = hyperframe.frame.Frame.parse_frame_header(memoryview(buffer[:9]))
+            opened.append(isinstance(frame, hyperframe.frame.HeadersFrame))
+
+        async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+            await anyio.sleep_forever()
+            raise NotImplementedError
+
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    for checkpoints in range(130):
+        opened: list[bool] = []
+        conn = httpcore2.AsyncHTTP2Connection(origin=origin, stream=SilentStream([]))
+        async with anyio.create_task_group() as task_group:
+            task_group.start_soon(conn.request, "GET", "https://example.com/")
+            for _ in range(checkpoints):
+                await anyio.lowlevel.checkpoint()
+            task_group.cancel_scope.cancel()
+        if not conn.is_closed():  # It closes if the connection preface was not sent completely.
+            opened.clear()
+            async with anyio.create_task_group() as task_group:
+                for _ in range(2):
+                    task_group.start_soon(conn.request, "GET", "https://example.com/")
+                await anyio.wait_all_tasks_blocked()
+                task_group.cancel_scope.cancel()
+            assert sum(opened) == 1, checkpoints

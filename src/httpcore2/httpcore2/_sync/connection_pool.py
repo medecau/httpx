@@ -280,8 +280,8 @@ class ConnectionPool(RequestInterface):
         # connections reserved by an assigned-but-not-yet-sent request.
         request_connections = {r.connection for r in self._requests}
 
-        # First we handle cleaning up any connections that are closed
-        # or have expired their keep-alive, in a single pass. Reserved
+        # First we handle cleaning up any connections that are closed, have
+        # expired their keep-alive or were abandoned, in a single pass. Reserved
         # connections skip the expiry check: they were checked when assigned.
         for connection in self._connections:
             reserved = connection in request_connections
@@ -292,7 +292,10 @@ class ConnectionPool(RequestInterface):
                 # before the TCP handshake completed.  Drop it without closing
                 # (there is no socket to close yet).
                 continue
-            elif not reserved and connection.has_expired():
+            elif not reserved and (connection.has_expired() or not connection.is_idle()):
+                # A connection that no request uses is idle, unless a
+                # cancellation stopped its last request before or while the
+                # connection was cleaned up. Nothing else would ever close it.
                 closing_connections.append(connection)
             else:
                 retained_connections.append(connection)

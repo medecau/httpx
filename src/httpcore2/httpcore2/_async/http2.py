@@ -110,8 +110,10 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
                 local_settings_max_streams = self._h2_state.local_settings.max_concurrent_streams
                 self._max_streams_semaphore = AsyncSemaphore(local_settings_max_streams)
 
-                for _ in range(local_settings_max_streams - self._max_streams):
-                    await self._max_streams_semaphore.acquire()
+                # A cancellation halfway would leave more permits than `_max_streams`.
+                with AsyncShieldCancellation():
+                    for _ in range(local_settings_max_streams - self._max_streams):
+                        await self._max_streams_semaphore.acquire()
 
         # A queued request may receive a permit just before the limit drops.
         while True:
