@@ -21,6 +21,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   ([#1448](https://github.com/pydantic/httpx2/pull/1448))
 * Raise `StreamConsumed` instead of sending an empty body when a request with an iterator body is sent again, such as on a 307 redirect.
   ([#1449](https://github.com/pydantic/httpx2/pull/1449))
+* Mask `Authorization` and `Proxy-Authorization` headers in the `Proxy` repr.
+  ([#1453](https://github.com/pydantic/httpx2/pull/1453))
 
 ## 2.18.3 (December 24th, 2026)
 
