@@ -100,7 +100,9 @@ DEFAULT_PORTS = {
 
 
 def bracket_ipv6(host: bytes) -> bytes:
-    return b"[%b]" % host if b":" in host else host
+    if b":" in host and not (host.startswith(b"[") and host.endswith(b"]")):
+        return b"[%b]" % host
+    return host
 
 
 def include_request_headers(

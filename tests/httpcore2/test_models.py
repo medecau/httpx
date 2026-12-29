@@ -29,6 +29,11 @@ def test_url_with_ipv6_host() -> None:
     assert bytes(url) == b"https://[::1]:8443/"
     assert str(url.origin) == "https://[::1]:8443"
 
+    # Some URL parsers, such as `rfc3986`, keep the brackets.
+    url = httpcore2.URL(scheme="https", host="[::1]", port=8443, target="/")
+    assert bytes(url) == b"https://[::1]:8443/"
+    assert str(url.origin) == "https://[::1]:8443"
+
 
 def test_url_with_invalid_argument() -> None:
     with pytest.raises(TypeError) as exc_info:
