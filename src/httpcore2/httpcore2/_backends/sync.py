@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import contextlib
+import errno
 import functools
+import os
 import socket
 import ssl
 import sys
+import threading
+import time
 from collections.abc import Callable, Iterable
-from typing import Any, cast
+from typing import Any, TypeVar
 
 from .._exceptions import (
     ConnectError,
@@ -17,11 +22,88 @@ from .._exceptions import (
     map_exceptions,
 )
 from .._types import SOCKET_OPTION, ExceptionMapping
-from .._utils import is_socket_readable
+from .._utils import is_socket_readable, wait_for_socket
 from .base import NetworkBackend, NetworkStream
 
+T = TypeVar("T")
 
-class TLSinTLSStream(NetworkStream):  # pragma: no cover
+
+class SocketStream(NetworkStream):
+    """
+    Lets one thread read from a socket while another one writes to it, as HTTP/2 connections and WebSocket sessions do.
+
+    A TLS connection does not support that: OpenSSL loses track of its state, up to a crash of the process.
+    So each call holds a lock and does not block. Waiting for the network happens without the lock, because
+    a reader may wait for the answer to something that another thread has yet to write.
+    """
+
+    def __init__(self, sock: socket.socket) -> None:
+        self._sock = sock
+        # Garbage collection may close the stream in the middle of a call, so the lock is reentrant.
+        self._lock = threading.RLock()
+        self._waiting = 0
+        self._unsent = bytearray()  # Only used for TLS inside TLS.
+        self._closed = False
+        self._pid = os.getpid()
+
+    def _perform_io(self, func: Callable[[], T], timeout: float | None, for_write: bool) -> T:
+        """
+        Call `func` each time the socket is ready, until it does not have to wait for the network any more.
+        """
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while True:
+            wait_for_write = for_write
+            with self._lock:
+                if self._closed:
+                    raise OSError(errno.EBADF, os.strerror(errno.EBADF))
+                self._sock.settimeout(timeout)  # Refuses invalid values before anything is read or written.
+                self._sock.setblocking(False)
+                try:
+                    return func()
+                except BlockingIOError:
+                    pass
+                except ssl.SSLWantReadError:
+                    wait_for_write = False
+                except ssl.SSLWantWriteError:
+                    wait_for_write = True
+                finally:
+                    self._sock.settimeout(timeout)
+                self._waiting += 1
+
+            try:
+                remaining = None if deadline is None else deadline - time.monotonic()
+                if remaining is not None and remaining <= 0:
+                    raise TimeoutError("timed out")
+                if wait_for_write != for_write or (self._unsent and not for_write):
+                    # A write that waits for TLS handshake data, or the reverse. The thread that works in that
+                    # direction may take care of it first, so do not rely on the socket alone.
+                    wait_for_socket(self._sock, wait_for_write, 0.1 if remaining is None else min(remaining, 0.1))
+                elif not wait_for_socket(self._sock, wait_for_write, remaining):
+                    raise TimeoutError("timed out")
+            finally:
+                with self._lock:
+                    self._waiting -= 1
+                    if self._closed and not self._waiting:
+                        self._sock.close()
+
+    def close(self) -> None:
+        if os.getpid() != self._pid:
+            # A copy that `os.fork()` made. The connection and the threads belong to the parent process.
+            self._sock.close()
+            return
+
+        with self._lock:
+            self._closed = True
+            if self._waiting and sys.platform != "win32":
+                # Threads that wait for a socket sleep on when it is closed, but not when it is shut down.
+                # The last one of them closes it, because closing it now could still get ahead of the wake-up.
+                with contextlib.suppress(OSError):
+                    self._sock.shutdown(socket.SHUT_RDWR)
+            else:
+                self._sock.close()
+
+
+class TLSinTLSStream(SocketStream):  # pragma: no cover
     """
     Because the standard `SSLContext.wrap_socket` method does
     not work for `SSLSocket` objects, we need this class
@@ -39,7 +121,7 @@ class TLSinTLSStream(NetworkStream):  # pragma: no cover
         server_hostname: str | None = None,
         timeout: float | None = None,
     ):
-        self._sock = sock
+        super().__init__(sock)
         self._incoming = ssl.MemoryBIO()
         self._outgoing = ssl.MemoryBIO()
 
@@ -49,51 +131,51 @@ class TLSinTLSStream(NetworkStream):  # pragma: no cover
             server_hostname=server_hostname,
         )
 
-        self._sock.settimeout(timeout)
-        self._perform_io(self.ssl_obj.do_handshake)
+        self._perform_tls_io(self.ssl_obj.do_handshake, timeout, for_write=True)
+        self._perform_io(self._flush, timeout, for_write=True)
 
-    def _perform_io(
-        self,
-        func: Callable[..., Any],
-    ) -> Any:
-        ret = None
+    def _perform_tls_io(self, func: Callable[[], T], timeout: float | None, for_write: bool) -> T:
+        def step() -> T:
+            while True:
+                try:
+                    return func()
+                except ssl.SSLWantReadError:
+                    try:
+                        self._flush()
+                    except OSError:
+                        # The peer may only take more data once some of its own has been read.
+                        if for_write:
+                            raise
+                    if for_write and self._waiting:
+                        # Another thread waits to read. If this one took the data, the other would not wake up.
+                        raise
+                    buf = self._sock.recv(self.TLS_RECORD_SIZE)
+                    if buf:
+                        self._incoming.write(buf)
+                    else:
+                        self._incoming.write_eof()
 
-        while True:
-            errno = None
-            try:
-                ret = func()
-            except (ssl.SSLWantReadError, ssl.SSLWantWriteError) as e:
-                errno = e.errno
+        return self._perform_io(step, timeout, for_write)
 
-            self._sock.sendall(self._outgoing.read())
-
-            if errno == ssl.SSL_ERROR_WANT_READ:
-                buf = self._sock.recv(self.TLS_RECORD_SIZE)
-
-                if buf:
-                    self._incoming.write(buf)
-                else:
-                    self._incoming.write_eof()
-            if errno is None:
-                return ret
+    def _flush(self) -> None:
+        self._unsent += self._outgoing.read()
+        while self._unsent:
+            nsent = self._sock.send(self._unsent)
+            del self._unsent[:nsent]
 
     def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
         exc_map: ExceptionMapping = {socket.timeout: ReadTimeout, OSError: ReadError}
         with map_exceptions(exc_map):
-            self._sock.settimeout(timeout)
-            return cast(bytes, self._perform_io(functools.partial(self.ssl_obj.read, max_bytes)))
+            return self._perform_tls_io(functools.partial(self.ssl_obj.read, max_bytes), timeout, for_write=False)
 
     def write(self, buffer: bytes, timeout: float | None = None) -> None:
         exc_map: ExceptionMapping = {socket.timeout: WriteTimeout, OSError: WriteError}
         with map_exceptions(exc_map):
-            self._sock.settimeout(timeout)
             view = memoryview(buffer)  # zero-copy slicing; avoids copies
             while view:
-                nsent = self._perform_io(functools.partial(self.ssl_obj.write, view))
+                nsent = self._perform_tls_io(functools.partial(self.ssl_obj.write, view), timeout, for_write=True)
                 view = view[nsent:]
-
-    def close(self) -> None:
-        self._sock.close()
+                self._perform_io(self._flush, timeout, for_write=True)
 
     def start_tls(
         self,
@@ -117,15 +199,11 @@ class TLSinTLSStream(NetworkStream):  # pragma: no cover
         return None
 
 
-class SyncStream(NetworkStream):
-    def __init__(self, sock: socket.socket) -> None:
-        self._sock = sock
-
+class SyncStream(SocketStream):
     def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
         exc_map: ExceptionMapping = {socket.timeout: ReadTimeout, OSError: ReadError}
         with map_exceptions(exc_map):
-            self._sock.settimeout(timeout)
-            return self._sock.recv(max_bytes)
+            return self._perform_io(functools.partial(self._sock.recv, max_bytes), timeout, for_write=False)
 
     def write(self, buffer: bytes, timeout: float | None = None) -> None:
         if not buffer:
@@ -135,12 +213,8 @@ class SyncStream(NetworkStream):
         with map_exceptions(exc_map):
             view = memoryview(buffer)  # zero-copy slicing; avoids copies
             while view:
-                self._sock.settimeout(timeout)
-                n = self._sock.send(view)
+                n = self._perform_io(functools.partial(self._sock.send, view), timeout, for_write=True)
                 view = view[n:]
-
-    def close(self) -> None:
-        self._sock.close()
 
     def start_tls(
         self,

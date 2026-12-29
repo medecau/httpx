@@ -26,10 +26,17 @@ def is_socket_readable(sock: socket.socket | None) -> bool:
     # NOTE: we want check for readability without actually attempting to read, because
     # we don't want to block forever if it's not readable.
 
+    return sock is None or wait_for_socket(sock, for_write=False, timeout=0)
+
+
+def wait_for_socket(sock: socket.socket, for_write: bool, timeout: float | None) -> bool:
+    """
+    Wait until a socket is readable or writable, and return whether it is.
+    """
     # In the case that the socket no longer exists, or cannot return a file
-    # descriptor, we treat it as being readable, as if it the next read operation
+    # descriptor, we treat it as being ready, as if it the next operation
     # on it is ready to return the terminating `b""`.
-    sock_fd = None if sock is None else sock.fileno()
+    sock_fd = sock.fileno()
     if sock_fd is None or sock_fd < 0:  # pragma: no cover
         return True
 
@@ -40,11 +47,11 @@ def is_socket_readable(sock: socket.socket | None) -> bool:
     # Use select.select on Windows, and when poll is unavailable and select.poll
     # everywhere else. (E.g. When eventlet is in use. See #327)
     if sys.platform == "win32" or getattr(select, "poll", None) is None:  # pragma: no cover
-        rready, _, _ = select.select([sock_fd], [], [], 0)
-        return bool(rready)
+        rready, wready, _ = select.select([] if for_write else [sock_fd], [sock_fd] if for_write else [], [], timeout)
+        return bool(rready or wready)
     p = select.poll()
-    p.register(sock_fd, select.POLLIN)
-    return bool(p.poll(0))
+    p.register(sock_fd, select.POLLOUT if for_write else select.POLLIN)
+    return bool(p.poll(None if timeout is None else min(timeout * 1000, 2**31 - 1)))
 
 
 def safe_async_iterate(
