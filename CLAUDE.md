@@ -15,18 +15,21 @@ Read `THREAT_MODEL.md` before changing TLS, redirects, proxies, request framing,
 
 ## Fork policy
 
-- Pull upstream changes that are of interest; most are. Review each one instead of syncing blindly.
+- Bring in all upstream changes by default, with `git merge upstream/main`. Review each one, and undo what has to stay out in the merge commit, with the reason in its message.
+- Keep the fork's own changes when upstream's conflict with them: versions and git-only distribution, the documentation, the minimum versions of dependencies, public security reports, and fixes that upstream does not have. For `uv.lock`, take the fork's file and run `uv lock`.
 - Leave out changes that serve Pydantic's business interests, such as promoting its products, preferring them over alternatives, or tying the package to its services. They do not benefit a generic HTTP package. Judge a change by what it does, not by who wrote it.
 - If a change mixes both, or it is unclear which side it falls on, ask the user.
 - Keep the package names, import names, and public API compatible with upstream. Keep the copyright notices in the `LICENSE.md` files.
 - Shut out dependency releases with known security problems in the minimum versions in `src/*/pyproject.toml`, not only in `uv.lock`, which dependents do not use. Keep the higher minimum when upstream's is lower.
+- Do not pin a dependency of the two packages in `[tool.uv.sources]`: uv also applies that to dependents, sometimes only once it has a cached build. Use `constraint-dependencies` under `[tool.uv]`, which affects only this repository.
 - Bugs and security problems are reported as public issues on `medecau/httpx` (full disclosure). Do not add a private channel, a `SECURITY.md` that asks for one, or an embargo, and do not send reports upstream. Conduct reports in `docs/code_of_conduct.md` stay confidential.
 
-To list upstream commits that are not in the fork (add the remote once with `git remote add --no-tags upstream https://github.com/pydantic/httpx2.git`; `--no-tags` keeps upstream's version tags out):
+To list the commits that only upstream has, and those that only the fork has (add the remote once with `git remote add --no-tags upstream https://github.com/pydantic/httpx2.git`; `--no-tags` keeps upstream's version tags out):
 
 ```shell
 git fetch upstream main
 git log --oneline main..upstream/main
+git log --oneline --no-merges upstream/main..main
 ```
 
 `README.md`, `docs/`, and the `httpcore2` docs describe the fork, so keep their fork notices, install commands, and version policy when upstream edits conflict with them. The fork deleted what served upstream's publishing and hosting: `.github/workflows/publish.yml`, the `deploy-docs` job in `main.yml`, `redirects/`, `wrangler.toml`, and `.github/ISSUE_TEMPLATE/`. It also deleted what the switch from MkDocs to pdoc replaced: both `mkdocs.yml` files, `docs/overrides/`, `docs/css/`, `docs/api.md`, and `connections.md` and `table-of-contents.md` in `src/httpcore2/docs/`. Keep all of them deleted when upstream changes them, and move new text from `docs/api.md` into docstrings.
