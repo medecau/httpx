@@ -4,6 +4,9 @@ default-groups = ["dev", "docs", "bench"]
 required-version = ">=0.8.6"
 exclude-newer = "7 days"
 exclude-newer-package = { certifi = "2026-10-21T00:00:00Z" }
+# Needed until the release after 4.16.0: https://github.com/agronholm/anyio/issues/1480
+# Not in `[tool.uv.sources]`, because uv would pass it on to packages that depend on the fork.
+constraint-dependencies = ["anyio @ git+https://github.com/agronholm/anyio@5e317947a367ddfedb774b40f4a0069b64b309f7"]
 
 [tool.uv.workspace]
 members = ["src/httpx2", "src/httpcore2"]

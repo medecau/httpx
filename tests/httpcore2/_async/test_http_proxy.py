@@ -17,6 +17,7 @@ from httpcore2 import (
     Origin,
     Proxy,
     ProxyError,
+    Request,
 )
 
 from .test_connection import NeedsRetryBackend
@@ -108,6 +109,38 @@ async def test_proxy_tunneling() -> None:
         assert not proxy.connections[0].can_handle_request(Origin(b"http", b"other.com", 80))
         assert proxy.connections[0].can_handle_request(Origin(b"https", b"example.com", 443))
         assert not proxy.connections[0].can_handle_request(Origin(b"https", b"other.com", 443))
+
+
+@pytest.mark.anyio
+async def test_proxy_forwarding_to_ipv6_host() -> None:
+    requests: list[Request] = []
+
+    async def trace(name: str, info: dict[str, Any]) -> None:
+        if name == "http11.send_request_headers.started":
+            requests.append(info["request"])
+
+    network_backend = AsyncMockBackend([b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"])
+    async with AsyncConnectionPool(proxy=Proxy("http://localhost:8080"), network_backend=network_backend) as pool:
+        await pool.request("GET", "http://[::1]:1234/", extensions={"trace": trace})
+
+    assert requests[0].url.target == b"http://[::1]:1234/"
+    assert (b"Host", b"[::1]:1234") in requests[0].headers
+
+
+@pytest.mark.anyio
+async def test_proxy_tunneling_to_ipv6_host() -> None:
+    requests: list[Request] = []
+
+    async def trace(name: str, info: dict[str, Any]) -> None:
+        if name == "http11.send_request_headers.started":
+            requests.append(info["request"])
+
+    network_backend = AsyncMockBackend([b"HTTP/1.1 200 OK\r\n\r\n", b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"])
+    async with AsyncConnectionPool(proxy=Proxy("http://localhost:8080"), network_backend=network_backend) as pool:
+        await pool.request("GET", "https://[::1]:8443/", extensions={"trace": trace})
+
+    assert requests[0].url.target == b"[::1]:8443"
+    assert (b"Host", b"[::1]:8443") in requests[0].headers
 
 
 # We need to adapt the mock backend here slightly in order to deal
@@ -411,7 +444,11 @@ async def test_proxy_forwarding_uses_proxy_tls_hostname() -> None:
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     "sni_extensions, expected_hostname",
-    [({}, "192.0.2.1"), ({"sni_hostname": "example.com"}, "example.com")],
+    [
+        ({}, "192.0.2.1"),
+        ({"sni_hostname": "example.com"}, "example.com"),
+        ({"sni_hostname": "example.com."}, "example.com"),
+    ],
 )
 async def test_proxy_tunneling_respects_sni_hostname(sni_extensions: dict[str, str], expected_hostname: str) -> None:
     events: dict[str, dict[str, Any]] = {}

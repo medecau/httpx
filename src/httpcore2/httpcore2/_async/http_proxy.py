@@ -12,6 +12,7 @@ from .._models import (
     Origin,
     Request,
     Response,
+    bracket_ipv6,
     enforce_bytes,
     enforce_headers,
     enforce_url,
@@ -279,7 +280,7 @@ class AsyncTunnelHTTPConnection(AsyncConnectionInterface):
 
         async with self._connect_lock:
             if not self._connected:
-                target = b"%b:%d" % (self._remote_origin.host, self._remote_origin.port)
+                target = b"%b:%d" % (bracket_ipv6(self._remote_origin.host), self._remote_origin.port)
 
                 connect_url = URL(
                     scheme=self._proxy_origin.scheme,
@@ -315,7 +316,7 @@ class AsyncTunnelHTTPConnection(AsyncConnectionInterface):
                 server_hostname = request.extensions.get("sni_hostname") or self._remote_origin.host.decode("ascii")
                 kwargs = {
                     "ssl_context": ssl_context,
-                    "server_hostname": server_hostname,
+                    "server_hostname": server_hostname.removesuffix("."),
                     "timeout": timeout,
                 }
                 async with Trace("start_tls", logger, request, kwargs) as trace:
