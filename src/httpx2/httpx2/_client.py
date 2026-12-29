@@ -372,7 +372,8 @@ class BaseClient:
         """
         merge_url = URL(url)
         if merge_url.scheme in ("http", "https", "ws", "wss") and not merge_url.host:
-            raise InvalidURL(f"URL has a scheme but no host: {merge_url!r}")
+            # Leave the URL out: in 'https:/user:password@host' the password is part of the path, which its repr shows.
+            raise InvalidURL(f"URL has a scheme but no host after '{merge_url.scheme}:'.")
         if not merge_url.scheme:
             # To merge URLs we always append to the base URL. To get this
             # behaviour correct we always ensure the base URL ends in a '/'

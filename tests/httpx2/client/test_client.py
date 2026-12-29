@@ -56,10 +56,13 @@ def test_get_url_with_scheme_and_no_host(base_url: str, url: str) -> None:
             client.get(url)
 
 
-def test_url_with_no_host_error_hides_password() -> None:
+@pytest.mark.parametrize(
+    "url", ["https://user:secret@", "https:/user:secret@example.org", "https:user:secret@example.org"]
+)
+def test_url_with_no_host_error_hides_password(url: str) -> None:
     with httpx2.Client() as client:
         with pytest.raises(httpx2.InvalidURL) as exc_info:
-            client.get("https://user:secret@")
+            client.get(url)
     assert "secret" not in str(exc_info.value)
 
 
