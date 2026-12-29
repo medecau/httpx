@@ -399,6 +399,8 @@ mounts = {
 }
 ```
 
+A trailing dot makes no difference: the rules for "example.com" also apply to "example.com.".
+
 ### Port routing
 
 Proxy HTTPS requests on port 1234 to "example.com"...

@@ -209,28 +209,29 @@ class URLPattern:
             self.host_regex = None
         elif url.host.startswith("*."):
             # *.example.com should match "www.example.com", but not "example.com"
-            domain = re.escape(url.host[2:])
+            domain = re.escape(url.host[2:].rstrip("."))
             self.host_regex = re.compile(f"^.+\\.{domain}$")
         elif url.host.startswith("*"):
             # *example.com should match "www.example.com" and "example.com"
-            domain = re.escape(url.host[1:])
+            domain = re.escape(url.host[1:].rstrip("."))
             self.host_regex = re.compile(f"^(.+\\.)?{domain}$")
         else:
             # example.com should match "example.com" but not "www.example.com"
-            domain = re.escape(url.host)
+            domain = re.escape(url.host.rstrip("."))
             self.host_regex = re.compile(f"^{domain}$")
 
     def matches(self, other: URL) -> bool:
         if self.scheme and self.scheme != other.scheme:
             return False
+        # "example.com." names the same host as "example.com", and TLS accepts both.
         if self.network is not None:
             try:
-                other_address = ipaddress.ip_address(other.host)
+                other_address = ipaddress.ip_address(other.host.rstrip("."))
             except ValueError:
                 return False
             if other_address not in self.network:
                 return False
-        elif self.host and self.host_regex is not None and not self.host_regex.match(other.host):
+        elif self.host and self.host_regex is not None and not self.host_regex.match(other.host.rstrip(".")):
             return False
         if self.port is not None and self.port != other.port:
             return False
@@ -249,7 +250,7 @@ class URLPattern:
         # Smaller networks match first. Address count, not prefix length, so IPv4 and IPv6 compare fairly.
         network_priority = self.network.num_addresses if self.network is not None else 0
         # Longer hostnames should match first. Networks are already ordered by size.
-        host_priority = -len(self.host) if self.network is None else 0
+        host_priority = -len(self.host.rstrip(".")) if self.network is None else 0
         # Longer schemes should match first.
         scheme_priority = -len(self.scheme)
         return (port_priority, host_kind_priority, network_priority, host_priority, scheme_priority)

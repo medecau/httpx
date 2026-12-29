@@ -173,6 +173,14 @@ def test_get_environment_proxies(environment: dict[str, str], proxies: dict[str,
         ("all://192.168.0.0.0/16", "http://192.168.4.5", False),  # Invalid CIDR
         ("all://[fe11::]/16", "http://[fe11:1234::5]", True),
         ("all://192.168.0.10/16", "http://192.168.5.10", True),  # host bits set
+        # A trailing dot does not make it another host.
+        ("all://example.com", "https://example.com.", True),
+        ("all://example.com.", "https://example.com", True),
+        ("all://*.example.com", "https://www.example.com.", True),
+        ("all://*example.com", "https://example.com.", True),
+        ("all://192.168.0.0/16", "http://192.168.5.10.", True),
+        ("all://example.com", "https://example.com.org.", False),
+        ("all://*.", "https://example.com", False),  # `NO_PROXY=.` does not match every host
     ],
 )
 def test_url_matches(pattern: str, url: str, expected: bool) -> None:
@@ -204,3 +212,4 @@ def test_pattern_priority() -> None:
         URLPattern("http://"),
         URLPattern("all://"),
     ]
+    assert URLPattern("all://example.com.").priority == URLPattern("all://example.com").priority

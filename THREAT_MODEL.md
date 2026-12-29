@@ -75,9 +75,9 @@ When used with default security settings, `httpx2` helps protect:
 * **Threats:** URL and response-header parsing differentials, transport/proxy routing bypasses, and credential or cookie
   exposure on redirects.
 * **Security goals:** URL parsing follows RFC 3986 without silently routing to an unintended host; transport and proxy
-  routing rules match hosts strictly; `Authorization` headers are stripped on cross-origin redirects (preserving
-  same-host HTTP:80-to-HTTPS:443 upgrades); cookies follow cookie-jar domain, path, and `Secure` rules rather than
-  port-based origin isolation.
+  routing rules match hosts strictly, except for a trailing dot; `Authorization` headers are stripped on cross-origin
+  redirects (preserving same-host HTTP:80-to-HTTPS:443 upgrades); cookies follow cookie-jar domain, path, and `Secure`
+  rules rather than port-based origin isolation.
 
 ### Protocol Framing and Parsing
 
