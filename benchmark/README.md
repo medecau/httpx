@@ -59,6 +59,6 @@ scripts/benchmark --python main=../httpx2-main/.venv/bin/python --python work=.v
 
 Results depend on the interpreter: the table header shows the version and whether the build is
 free-threaded. Free-threaded builds are markedly slower on this workload, so use a regular CPython
-build for representative numbers, for example `uv sync --python 3.14` before `scripts/benchmark`.
+build for representative numbers, for example `uv sync --python 3.15` before `scripts/benchmark`.
 zuvloop requires CPython 3.14 or later; on other interpreters the harness uses the stdlib loop and the
 JSON output records `"zuvloop": false`.

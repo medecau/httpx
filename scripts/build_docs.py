@@ -192,13 +192,19 @@ def prepare(namespace: pdoc.doc.Namespace, pages: dict[Path, str]) -> None:
 
 
 def public_names(text: str) -> str:
-    """Replace private modules in an annotation: `httpx2._models.Response` becomes `httpx2.Response`."""
+    """
+    Replace private modules in an annotation: `httpx2._models.Response` becomes `httpx2.Response`.
+
+    Python 3.15+ also writes the module that created a type alias, which is this script.
+    """
 
     def replace(match: re.Match[str]) -> str:
         owner = public_module(match["module"], match["name"])
         return f"{owner}.{match['name']}" if owner else match[0]
 
-    return re.sub(r"\b(?P<module>(?:httpx2|httpcore2)(?:\.\w+)*\._\w+)\.(?P<name>[A-Z]\w*)", replace, text)
+    return re.sub(r"\b(?P<module>(?:httpx2|httpcore2)(?:\.\w+)*\._\w+)\.(?P<name>[A-Z]\w*)", replace, text).replace(
+        "__main__.", ""
+    )
 
 
 class Page(HTMLParser):
@@ -244,8 +250,8 @@ def check(site: Path) -> Iterator[str]:
             elif anchor and anchor not in pages[target].ids:
                 yield f"{name}: no such anchor {link}"
         for line in page.text.splitlines():
-            # `[name][target]`, `!!! note`, `::: module.name` and `_emphasis_`
-            if re.search(r"\]\[|^\s*(!!!|:::) |(?<![\w./])_[^\W_][^_]*_(?!\w)", line):
+            # `[name][target]`, `!!! note`, `::: module.name`, `_emphasis_`, and names from this script
+            if re.search(r"\]\[|^\s*(!!!|:::) |(?<![\w./])_[^\W_][^_]*_(?!\w)|\b__main__\.", line):
                 yield f"{name}: leftover markup {line.strip()!r}"
 
 
