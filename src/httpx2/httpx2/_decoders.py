@@ -53,6 +53,9 @@ else:  # pragma: no cover
 MAX_DECODE_CHUNK_SIZE = 2**20  # 1 MiB
 MAX_GZIP_MEMBER_CHUNK_SIZE = 1024  # 1 KiB
 MAX_ZSTD_FRAME_CHUNK_SIZE = 1024  # 1 KiB
+MAX_HIDDEN_CHUNK_SIZE = 2**16  # 64 KiB
+MAX_HIDDEN_SIZE = 2**19  # 512 KiB
+MAX_HIDDEN_RATIO = 8  # Bytes per byte received or returned
 GZIP_WBITS = zlib.MAX_WBITS | 16
 
 
@@ -297,12 +300,21 @@ class MultiDecoder(ContentDecoder):
             raise DecodingError(f"Cannot apply more than {self.max_decode_links} content encodings.")
         # Note that we reverse the order for decoding.
         self.children: list[ContentDecoder] = [SUPPORTED_DECODERS[coding]() for coding in reversed(codings)]
+        # How many more bytes the codings may take in. Without a limit, a few KB that expand to gigabytes
+        # between two codings, but decode to nothing, keep `decode()` busy for hours. The limit is low
+        # because hostile brotli data takes about 2 seconds per MiB.
+        self._hidden_budget = MAX_HIDDEN_SIZE
 
     def decode(self, data: bytes) -> Iterator[bytes]:
+        self._hidden_budget = min(self._hidden_budget, MAX_HIDDEN_SIZE) + MAX_HIDDEN_RATIO * len(data)
         streams: Iterator[bytes] = iter((data,))
         for child in self.children:
             streams = self._pipe(child.decode, streams)
-        yield from streams
+        for chunk in streams:
+            # Output earns budget, but does not pile it up for a long silence later on.
+            earned = min(self._hidden_budget + MAX_HIDDEN_RATIO * len(chunk), MAX_HIDDEN_SIZE)
+            self._hidden_budget = max(self._hidden_budget, earned)
+            yield chunk
 
     def flush(self) -> Iterator[bytes]:
         streams: Iterator[bytes] = iter(())
@@ -310,13 +322,18 @@ class MultiDecoder(ContentDecoder):
             streams = itertools.chain(self._pipe(child.decode, streams), child.flush())
         yield from streams
 
-    @staticmethod
     def _pipe(
+        self,
         decode: Callable[[bytes], Iterator[bytes]],
         upstream: Iterator[bytes],
     ) -> Iterator[bytes]:
-        for chunk in upstream:
-            yield from decode(chunk)
+        for data in upstream:
+            for start in range(0, len(data) or 1, MAX_HIDDEN_CHUNK_SIZE):
+                chunk = data[start : start + MAX_HIDDEN_CHUNK_SIZE]
+                self._hidden_budget -= len(chunk)
+                if self._hidden_budget < 0:
+                    raise DecodingError("Stacked content encodings expand to too much data without output.")
+                yield from decode(chunk)
 
 
 class ByteChunker:

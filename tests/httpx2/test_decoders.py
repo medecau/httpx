@@ -7,6 +7,7 @@ import tracemalloc
 import zlib
 from collections.abc import AsyncIterator, Callable, Iterable, Iterator
 
+import anyio
 import brotli
 import chardet
 import pytest
@@ -381,6 +382,50 @@ def test_multi_brotli_gzip() -> None:
 
     headers = [(b"Content-Encoding", b"br, gzip")]
     response = httpx2.Response(200, headers=headers, content=compressed_body)
+    assert response.content == body
+
+
+def test_multi_limits_data_without_output() -> None:
+    # An endless gzip stream of empty stored blocks, compressed one more time.
+    silent = gzip.compress(b"")[:10] + b"\x00\x00\x00\xff\xff" * (4 * 1024 * 1024)
+    headers = {"Content-Encoding": "gzip, gzip"}
+    response = httpx2.Response(200, headers=headers, stream=httpx2.ByteStream(gzip.compress(silent)))
+    with pytest.raises(httpx2.DecodingError, match="too much data without output"):
+        response.read()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("chunk_size", [1_000_000, 1000], ids=["one read", "several reads"])
+async def test_other_tasks_run_while_a_body_is_decoded(chunk_size: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(httpx2._models, "MAX_SECONDS_BETWEEN_CHECKPOINTS", 0)
+    compressed = gzip.compress(bytes(16 * 1024 * 1024))
+
+    async def body() -> AsyncIterator[bytes]:
+        for start in range(0, len(compressed), chunk_size):
+            yield compressed[start : start + chunk_size]
+
+    turns = 0
+
+    async def count_turns() -> None:
+        nonlocal turns
+        while True:
+            turns += 1
+            await anyio.sleep(0)
+
+    response = httpx2.Response(200, headers={"Content-Encoding": "gzip"}, content=body())
+    async with anyio.create_task_group() as task_group:
+        task_group.start_soon(count_turns)
+        assert len(await response.aread()) == 16 * 1024 * 1024
+        task_group.cancel_scope.cancel()
+    assert turns >= 10
+
+
+def test_multi_accepts_small_blocks() -> None:
+    # Each byte in a stored block of its own, as from a server that flushes after every byte.
+    body = b"a" * (2 * 1024 * 1024)
+    blocks = b"\x00\x01\x00\xfe\xffa" * len(body) + b"\x01\x00\x00\xff\xff"
+    inner = b"\x78\x01" + blocks + zlib.adler32(body).to_bytes(4, "big")
+    response = httpx2.Response(200, headers={"Content-Encoding": "deflate, gzip"}, content=gzip.compress(inner))
     assert response.content == body
 
 

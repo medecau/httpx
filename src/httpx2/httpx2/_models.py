@@ -6,6 +6,7 @@ import datetime
 import email.message
 import json as jsonlib
 import re
+import time
 import urllib.request
 from collections.abc import (
     AsyncGenerator,
@@ -62,9 +63,11 @@ from ._types import (
     SyncByteStream,
 )
 from ._urls import URL, host_header
-from ._utils import to_bytes_or_str, to_str
+from ._utils import checkpoint, to_bytes_or_str, to_str
 
 __all__ = ["Cookies", "Headers", "Request", "Response"]
+
+MAX_SECONDS_BETWEEN_CHECKPOINTS = 0.01
 
 SENSITIVE_HEADERS = {"authorization", "proxy-authorization"}
 
@@ -1119,6 +1122,8 @@ class Response:
         self._num_bytes_downloaded = 0
         chunker = ByteChunker(chunk_size=chunk_size)
 
+        last_checkpoint = time.monotonic()
+
         # Reads the stream itself: closing a nested `aiter_raw()` races with asyncio finalizing it.
         stream = self.stream.__aiter__()
         try:
@@ -1128,6 +1133,11 @@ class Response:
                         continue  # an empty first chunk would defeat `DeflateDecoder`'s raw-deflate fallback
                     self._num_bytes_downloaded += len(raw_stream_bytes)
                     for decoded in decoder.decode(raw_stream_bytes):
+                        # The data that has arrived may take minutes to decode, and nothing else would run
+                        # in the meantime: the stream does not suspend while it has data.
+                        if time.monotonic() - last_checkpoint > MAX_SECONDS_BETWEEN_CHECKPOINTS:
+                            await checkpoint()
+                            last_checkpoint = time.monotonic()
                         for chunk in chunker.decode(decoded):
                             yield chunk
                 for decoded in decoder.flush():

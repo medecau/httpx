@@ -15,6 +15,22 @@ if TYPE_CHECKING:
     from ._urls import URL
 
 
+async def checkpoint() -> None:
+    """
+    Let other tasks run, and let cancellations and timeouts take effect.
+    """
+    from ._transports.asgi import is_running_trio
+
+    if is_running_trio():
+        import trio
+
+        await trio.lowlevel.checkpoint()
+    else:
+        import asyncio
+
+        await asyncio.sleep(0)
+
+
 def primitive_value_to_str(value: PrimitiveData) -> str:
     """
     Coerce a primitive data type into a string value.
