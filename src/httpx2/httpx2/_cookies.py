@@ -3,6 +3,7 @@ import threading
 import time
 import urllib.request
 from http import cookiejar
+from http.client import HTTPResponse
 from http.cookiejar import Cookie, CookieJar, CookiePolicy, DefaultCookiePolicy
 from typing import TYPE_CHECKING
 
@@ -35,6 +36,14 @@ class IndexedCookieJar(CookieJar):
     if TYPE_CHECKING:
 
         def _cookies_for_domain(self, domain: str, request: urllib.request.Request) -> list[Cookie]: ...
+
+    def make_cookies(self, response: HTTPResponse, request: urllib.request.Request) -> list[Cookie]:
+        # The policy refuses `Domain=com` for having no inner dot, but takes the last dot of `Domain=com.` for one.
+        return [
+            cookie
+            for cookie in super().make_cookies(response, request)
+            if not (cookie.domain_specified and cookie.domain.endswith(".") and "." not in cookie.domain.strip("."))
+        ]
 
     def set_cookie(self, cookie: Cookie) -> None:
         with self._cookies_lock:

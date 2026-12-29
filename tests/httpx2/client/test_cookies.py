@@ -187,6 +187,22 @@ def test_cookies_are_only_sent_to_matching_domains() -> None:
     assert client.get("http://example.org/echo_cookies").json() == {"cookies": "any=1; parent=2"}
 
 
+@pytest.mark.parametrize(
+    ["domain", "expected"],
+    [("com.", ""), (".com.", ""), ("com", ""), ("evil.com.", "sid=evil")],
+)
+def test_cookies_for_a_top_level_domain_with_a_trailing_dot_are_ignored(domain: str, expected: str) -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/set":
+            return httpx2.Response(200, headers={"Set-Cookie": f"sid=evil; Domain={domain}"})
+        return httpx2.Response(200, text=request.headers.get("Cookie", ""))
+
+    with httpx2.Client(transport=httpx2.MockTransport(handler)) as client:
+        client.get("https://www.evil.com./set")
+        assert client.get("https://bank.com./").text == ""
+        assert client.get("https://evil.com./").text == expected
+
+
 def test_expired_cookies_are_not_sent_and_are_cleared() -> None:
     client = httpx2.Client(transport=httpx2.MockTransport(get_and_set_cookies))
     for name, expires in [("expired", int(time.time()) - 1), ("fresh", int(time.time()) + 3600)]:
