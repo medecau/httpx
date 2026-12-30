@@ -76,11 +76,17 @@ _T = TypeVar("_T")
 
 def _is_supported_charset(encoding: str) -> bool:
     try:
-        # Use the canonical name so aliases resolve too. UTF-7 requires explicit
-        # opt-in; `punycode` and `idna` are hostname encodings, not text charsets.
-        return codecs.lookup(encoding).name not in ("utf-7", "punycode", "idna")
-    except LookupError:
+        # Raises for codecs that do not decode bytes to text, such as `bz2`.
+        b"\0".decode(encoding, "replace")
+        # Use the canonical name so aliases resolve too.
+        name = codecs.lookup(encoding).name
+    except (LookupError, ValueError):
         return False
+    # UTF-7, which is also `cp65000` on Windows, requires explicit opt-in; `punycode`
+    # and `idna` are hostname encodings, not text charsets. The escape encodings are
+    # for Python source: after an unfinished `\N{`, `unicode_escape` keeps the rest
+    # of the body in memory.
+    return name not in ("utf-7", "cp65000", "punycode", "idna", "unicode-escape", "raw-unicode-escape")
 
 
 def _normalize_header_key(key: str | bytes, encoding: str | None = None) -> bytes:

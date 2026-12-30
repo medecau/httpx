@@ -6,6 +6,8 @@ By default `httpx2` will use `"charset"` information included in the response `C
 
 In cases where no charset information is included on the response, the default behaviour is to assume "utf-8" encoding, which is by far the most widely used text encoding on the internet.
 
+The same applies to a charset that Python does not know, or that is not safe or not meant for text from a server, such as `utf-7`, `unicode_escape` or `bz2`. If you trust the server and need `utf-7` or `unicode_escape`, set `response.encoding`.
+
 ## Using the default encoding
 
 To understand this better let's start by looking at the default behaviour for text decoding...
