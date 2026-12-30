@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import threading
 import types
-from typing import Self
+from typing import Literal, Self
 
 from ._exceptions import PoolTimeout, map_exceptions
 from ._types import ExceptionMapping
@@ -97,15 +97,32 @@ class AsyncLock:
         exc_value: BaseException | None = None,
         traceback: types.TracebackType | None = None,
     ) -> None:
+        self.release()
+
+    def acquire(self, *, blocking: Literal[False]) -> bool:
+        """
+        Take the lock if it is free, like `threading.Lock.acquire(blocking=False)`. `release()` has to follow.
+        """
+        if not self._backend:  # pragma: no cover
+            self.setup()
+
+        if self._backend == "trio":
+            try:
+                self._trio_lock.acquire_nowait()
+            except trio.WouldBlock:
+                return False
+        elif self._backend == "asyncio":
+            try:
+                self._anyio_lock.acquire_nowait()
+            except anyio.WouldBlock:
+                return False
+        return True
+
+    def release(self) -> None:
         if self._backend == "trio":
             self._trio_lock.release()
         elif self._backend == "asyncio":
             self._anyio_lock.release()
-
-    def locked(self) -> bool:
-        if self._backend == "trio":
-            return self._trio_lock.locked()
-        return self._backend == "asyncio" and self._anyio_lock.locked()
 
 
 class AsyncThreadLock:
@@ -223,7 +240,7 @@ class AsyncSemaphore:
             return True
         return False  # pragma: no cover
 
-    async def release(self) -> None:
+    def release(self) -> None:
         if self._backend == "trio":
             self._trio_semaphore.release()
         elif self._backend == "asyncio":
@@ -278,33 +295,76 @@ Lock = threading.Lock
 ThreadLock = threading.RLock
 
 
+# The garbage collector closes responses that were dropped. It runs in any thread, in the middle of whatever it does.
+# `set()` and `release()` must therefore not wait for something that their own thread may hold, as those of `threading`
+# would do now and then.
+
+
 class Event:
+    """
+    Can be set several times, but only one thread may wait for it, and only once.
+    """
+
     def __init__(self) -> None:
-        self._event = threading.Event()
+        self._lock = threading.Lock()
+        self._lock.acquire()
 
     def set(self) -> None:
-        self._event.set()
+        try:
+            self._lock.release()
+        except RuntimeError:
+            pass  # It was set before.
 
     def wait(self, timeout: float | None = None) -> None:
-        if timeout == float("inf"):  # pragma: no cover
-            timeout = None
-        if not self._event.wait(timeout=timeout):
-            raise PoolTimeout()  # pragma: no cover
+        if timeout is None or timeout == float("inf"):
+            timeout = -1
+        if not self._lock.acquire(timeout=timeout):
+            raise PoolTimeout()
 
 
 class Semaphore:
     def __init__(self, bound: int) -> None:
-        self._semaphore = threading.Semaphore(value=bound)
+        self._lock = ThreadLock()
+        self._permits = bound
+        self._waiting: list[Event] = []
 
     def acquire(self, timeout: float | None = None) -> None:
-        if not self._semaphore.acquire(timeout=timeout):
-            raise PoolTimeout()
+        turn = Event()
+        with self._lock:
+            # Join the queue first: the garbage collector may release a permit at any point.
+            self._waiting.append(turn)
+            self._hand_out_permits()
+        try:
+            turn.wait(timeout)
+        except BaseException as exc:
+            with self._lock:
+                try:
+                    self._waiting.remove(turn)
+                except ValueError:
+                    pass  # The permit arrived at the last moment.
+                else:
+                    raise
+            if not isinstance(exc, PoolTimeout):
+                self.release()
+                raise
 
     def acquire_if_available(self) -> bool:
-        return self._semaphore.acquire(blocking=False)
+        with self._lock:
+            if not self._permits:
+                return False
+            self._permits -= 1
+            return True
 
     def release(self) -> None:
-        self._semaphore.release()
+        with self._lock:
+            self._permits += 1
+            self._hand_out_permits()
+
+    def _hand_out_permits(self) -> None:
+        while self._permits and self._waiting:
+            # No garbage collection can start before `pop()`, because nothing is called or created until then.
+            self._permits -= 1
+            self._waiting.pop(0).set()
 
 
 class ShieldCancellation:

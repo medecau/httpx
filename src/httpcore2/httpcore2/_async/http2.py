@@ -102,16 +102,25 @@ class CheckedEncoder(hpack.Encoder):
 
 
 class H2Connection(h2.connection.H2Connection):
-    """
-    Ignores late DATA frames of a stream that was reset, as RFC 9113, section 5.1, requires.
-
-    h2 answers each of them with one more RST_STREAM. When a response is closed, hundreds of its frames can be on
-    their way, and Node.js closes the connection after about 1000 resets.
-    """
-
     def _handle_data_on_closed_stream(self, events: Any, exc: Any, frame: Any) -> Any:
+        """
+        Ignore late DATA frames of a stream that was reset, as RFC 9113, section 5.1, requires.
+
+        h2 answers each of them with one more RST_STREAM. When a response is closed, hundreds of its frames can be on
+        their way, and Node.js closes the connection after about 1000 resets.
+        """
         frames, events = super()._handle_data_on_closed_stream(events, exc, frame)
         return [f for f in frames if f.stream_id == 0], events
+
+    def _prepare_for_sending(self, frames: Any) -> None:
+        """
+        Serialize the frames before touching the buffer.
+
+        h2 does both in one statement. If the garbage collector closes a response in the middle of it, the frames that
+        this sends or queues would be sent twice or lost.
+        """
+        data = b"".join([frame.serialize() for frame in frames])
+        self._data_to_send += data
 
 
 class AsyncHTTP2Connection(AsyncConnectionInterface):
@@ -140,9 +149,9 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
         self._expire_at: float | None = None
         self._request_count = 0
         self._init_lock = AsyncLock()
-        self._state_lock = AsyncLock()
         self._write_lock = AsyncLock()
-        # Held for each use of `_h2_state`, which is not thread-safe. Never do I/O while holding it.
+        # Held for each use of `_h2_state`, which is not thread-safe, and for each change of the state of this object.
+        # Never do I/O while holding it.
         self._h2_lock = AsyncThreadLock()
         self._sent_connection_init = False
         self._settings_received = False
@@ -176,7 +185,7 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
             # usage, for anyone working directly with httpcore connections.
             raise RuntimeError(f"Attempted to send request to {request.url.origin} on connection to {self._origin}")
 
-        async with self._state_lock:
+        with self._h2_lock:
             if self._state in (HTTPConnectionState.ACTIVE, HTTPConnectionState.IDLE):
                 self._request_count += 1
                 self._expire_at = None
@@ -222,11 +231,10 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
         while True:
             if not self._max_streams_semaphore.acquire_if_available():
                 await self._wait_for_stream_permit(request, deadline)
-            with AsyncShieldCancellation():
-                async with self._state_lock:
-                    if not self._max_streams_deficit:
-                        break
-                    self._max_streams_deficit -= 1
+            with self._h2_lock:
+                if not self._max_streams_deficit:
+                    break
+                self._max_streams_deficit -= 1
 
         headers_exc: Exception | None = None
         try:
@@ -250,10 +258,10 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
         except h2.exceptions.NoAvailableStreamIDError:  # pragma: no cover
             self._used_all_stream_ids = True
             self._request_count -= 1
-            await self._max_streams_semaphore.release()
+            self._max_streams_semaphore.release()
             raise ConnectionNotAvailable()
         except (ConnectionNotAvailable, TimeoutException):
-            await self._max_streams_semaphore.release()
+            self._max_streams_semaphore.release()
             raise
 
         try:
@@ -600,9 +608,9 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
                 can_go_on = ready()
             except h2.exceptions.ProtocolError:
                 can_go_on = True  # The server reset its stream. The request has to find out itself.
-            if can_go_on or not reader_found:
+            # The garbage collector may close a response in the middle of this loop, which wakes requests too.
+            if (can_go_on or not reader_found) and self._waiting.pop(turn, None) is not None:
                 reader_found = reader_found or not can_go_on
-                del self._waiting[turn]
                 turn.set()
 
     async def _receive_events(
@@ -651,7 +659,7 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
             elif isinstance(event, h2.events.ConnectionTerminated):
                 self._connection_terminated = event
 
-    async def _receive_remote_settings_change(self, event: h2.events.RemoteSettingsChanged) -> None:
+    def _receive_remote_settings_change(self, event: h2.events.RemoteSettingsChanged) -> None:
         max_concurrent_streams = event.changed_settings.get(h2.settings.SettingCodes.MAX_CONCURRENT_STREAMS)
         remote_max_streams = (
             max_concurrent_streams.new_value
@@ -668,7 +676,7 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
                 if self._max_streams_deficit > 0:
                     self._max_streams_deficit -= 1
                 else:
-                    await self._max_streams_semaphore.release()
+                    self._max_streams_semaphore.release()
                 self._max_streams += 1
             while new_max_streams < self._max_streams:
                 if not self._max_streams_semaphore.acquire_if_available():
@@ -685,15 +693,17 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
         try:
             # If a request is writing at the moment, it sends the new frames as well. (If a thread finishes its write
             # at this very moment, they wait for the next one.)
-            if cancelled and not self._write_lock.locked():
+            if cancelled and self._write_lock.acquire(blocking=False):
                 # Do not leave it to a later write: the server goes on sending until it knows, and other streams may
                 # wait for the flow-control window that this one used up.
                 try:
-                    await self._flush(self.CANCEL_STREAM_TIMEOUT)
+                    await self._write_queued_data(self.CANCEL_STREAM_TIMEOUT)
                 except Exception as exc:
                     # The connection is not usable any more, but that is no problem of the caller. It is no timeout
                     # of the other requests either.
                     self._write_exception = WriteError(str(exc))
+                finally:
+                    self._write_lock.release()
         finally:
             await self._release_stream()
 
@@ -714,24 +724,22 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
         return unfinished or bool(lengths)
 
     async def _release_stream(self) -> None:
-        async with self._state_lock:
+        with self._h2_lock:
             if self._max_streams_deficit > 0:
                 self._max_streams_deficit -= 1
             else:
-                await self._max_streams_semaphore.release()
+                self._max_streams_semaphore.release()
 
-            with self._h2_lock:
-                closing = not self._events and not self.is_available()
-                if closing:
-                    # The connection was terminated, failed, or has no stream IDs left. Close it after leaving the lock:
-                    # `Task.cancel()` could stop a request that waits for the lock, and its stream permit would be lost.
-                    self._state = HTTPConnectionState.CLOSED
+            closing = not self._events and not self.is_available()
+            if closing:
+                # The connection was terminated, failed, or has no stream IDs left.
+                self._state = HTTPConnectionState.CLOSED
 
-                elif self._state == HTTPConnectionState.ACTIVE and not self._events:
-                    self._state = HTTPConnectionState.IDLE
-                    if self._keepalive_expiry is not None:
-                        now = time.monotonic()
-                        self._expire_at = now + self._keepalive_expiry
+            elif self._state == HTTPConnectionState.ACTIVE and not self._events:
+                self._state = HTTPConnectionState.IDLE
+                if self._keepalive_expiry is not None:
+                    now = time.monotonic()
+                    self._expire_at = now + self._keepalive_expiry
 
         if closing:
             await self.aclose()
@@ -759,18 +767,16 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
                 raise RemoteProtocolError("Server disconnected")
 
             # Apply settings and stream admission limits atomically.
-            with AsyncShieldCancellation():
-                async with self._state_lock:
-                    try:
-                        with self._h2_lock:
-                            events: list[h2.events.Event] = self._h2_state.receive_data(data)
-                            self._store_events(events)
-                    except h2.exceptions.ProtocolError as exc:
-                        raise RemoteProtocolError(exc) from exc
-                    for event in events:
-                        if isinstance(event, h2.events.RemoteSettingsChanged):
-                            await self._receive_remote_settings_change(event)
-                            self._settings_received = True
+            with self._h2_lock:
+                try:
+                    events: list[h2.events.Event] = self._h2_state.receive_data(data)
+                except h2.exceptions.ProtocolError as exc:
+                    raise RemoteProtocolError(exc) from exc
+                self._store_events(events)
+                for event in events:
+                    if isinstance(event, h2.events.RemoteSettingsChanged):
+                        self._receive_remote_settings_change(event)
+                        self._settings_received = True
 
             return events
         except Exception as exc:
@@ -795,38 +801,38 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
 
     async def _write_outgoing_data(self, request: Request) -> None:
         timeouts = request.extensions.get("timeout", {})
-        await self._flush(timeouts.get("write", None))
-
-    async def _flush(self, timeout: float | None) -> None:
         async with self._write_lock:
-            # Repeat for the frames of streams that are closed during the write.
-            while True:
-                if self._write_exception is not None:
-                    raise self._write_exception
+            await self._write_queued_data(timeouts.get("write", None))
 
-                with self._h2_lock:
-                    data_to_send = self._h2_state.data_to_send()
-                if not data_to_send:
-                    break
+    async def _write_queued_data(self, timeout: float | None) -> None:
+        # Repeat for the frames of streams that are closed during the write.
+        while True:
+            if self._write_exception is not None:
+                raise self._write_exception
 
-                try:
-                    await self._network_stream.write(data_to_send, timeout)
-                except BaseException as exc:
-                    # If we get a network error we should:
-                    #
-                    # 1. Save the exception and just raise it immediately on any future write.
-                    #    (For example, this means that a single write timeout or disconnect will
-                    #    immediately close all pending streams. Without requiring multiple
-                    #    sequential timeouts.)
-                    # 2. Mark the connection as errored, so that we don't accept any other
-                    #    incoming requests.
-                    #
-                    # A cancellation counts too: nobody knows how much was sent, and `data_to_send` may hold frames
-                    # of other requests, which must not go on as if the server had them.
-                    error = exc if isinstance(exc, Exception) else WriteError("Cancelled during a write")
-                    self._write_exception = error
-                    self._connection_error = True
-                    raise exc
+            with self._h2_lock:
+                data_to_send = self._h2_state.data_to_send()
+            if not data_to_send:
+                break
+
+            try:
+                await self._network_stream.write(data_to_send, timeout)
+            except BaseException as exc:
+                # If we get a network error we should:
+                #
+                # 1. Save the exception and just raise it immediately on any future write.
+                #    (For example, this means that a single write timeout or disconnect will
+                #    immediately close all pending streams. Without requiring multiple
+                #    sequential timeouts.)
+                # 2. Mark the connection as errored, so that we don't accept any other
+                #    incoming requests.
+                #
+                # A cancellation counts too: nobody knows how much was sent, and `data_to_send` may hold frames
+                # of other requests, which must not go on as if the server had them.
+                error = exc if isinstance(exc, Exception) else WriteError("Cancelled during a write")
+                self._write_exception = error
+                self._connection_error = True
+                raise exc
 
     # Flow control...
 
