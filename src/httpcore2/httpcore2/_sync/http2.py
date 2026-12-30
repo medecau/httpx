@@ -579,11 +579,7 @@ class HTTP2Connection(ConnectionInterface):
                     turn.wait(timeout)
                 except BaseException as exc:
                     with self._h2_lock:
-                        if turn in self._waiting:
-                            del self._waiting[turn]
-                        elif not self._reading:
-                            # This request was woken to read next, so another one has to do it.
-                            self._wake_waiting()
+                        self._waiting.pop(turn, None)
                     if not isinstance(exc, PoolTimeout):
                         raise
                     if self._read_count == read_count:
@@ -599,9 +595,11 @@ class HTTP2Connection(ConnectionInterface):
                         self._connection_error = True
                         raise ReadTimeout("The server sent nothing on a shared connection") from None
         finally:
-            if reads:
-                with self._h2_lock:
+            with self._h2_lock:
+                if reads:
                     self._reading = False
+                if not self._reading:
+                    # Even if this request did not read, it may be the one that was woken to do so.
                     self._wake_waiting()
 
     def _wake_waiting(self) -> None:

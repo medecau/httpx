@@ -1442,3 +1442,44 @@ async def test_h2_answer_arrives_while_the_program_is_busy() -> None:
                 buffer.append(end)
                 other_response = await conn.request("GET", "https://example.com/", extensions=extensions)
                 assert other_response.status == 200
+
+
+@pytest.mark.anyio
+async def test_h2_request_woken_to_read_leaves_without_reading() -> None:
+    """
+    A request that was woken to read next may find that it does not have to, here because the connection was closed. It
+    must then wake another one, or the running request would wait forever.
+    """
+    buffer = [hyperframe.frame.WindowUpdateFrame(stream_id=0, window_increment=1).serialize()]
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    conn = httpcore2.AsyncHTTP2Connection(origin, PushStream(buffer))
+    go_on = anyio.Event()
+
+    async def body() -> AsyncIterator[bytes]:
+        await go_on.wait()
+        yield b"x"
+
+    async def upload() -> None:
+        with pytest.raises(httpcore2.RemoteProtocolError):
+            await conn.request("POST", "https://example.com/", headers={"content-length": "1"}, content=body())
+
+    async def wait() -> None:
+        with pytest.raises(httpcore2.ConnectionNotAvailable):
+            await conn.request("GET", "https://example.com/")
+
+    with anyio.fail_after(5):
+        async with anyio.create_task_group() as task_group:
+            task_group.start_soon(upload)
+            await anyio.wait_all_tasks_blocked()
+
+            async def read() -> None:
+                # The server has not sent its settings yet, so this request waits for a stream, and reads for all.
+                with pytest.raises(httpcore2.PoolTimeout):
+                    await conn.request("GET", "https://example.com/", extensions={"timeout": {"pool": 0.1}})
+                await conn.aclose()
+                buffer.append(b"")
+
+            for request in (read, wait, wait):
+                task_group.start_soon(request)
+                await anyio.wait_all_tasks_blocked()
+            go_on.set()
