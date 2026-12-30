@@ -1,4 +1,5 @@
 import asyncio
+import time
 from collections.abc import AsyncIterator, Iterable
 from functools import partial
 from typing import Any
@@ -1369,3 +1370,64 @@ async def test_connection_pool_close_ends_waiting_requests(http2: bool) -> None:
                 await anyio.wait_all_tasks_blocked()
                 await pool.aclose()
     assert not pool.connections
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("anyio_backend", ["asyncio"])  # On trio, the tests do not use the real clock.
+async def test_h2_read_timeout_counts_from_the_last_data() -> None:
+    """
+    A request that waits for another one to read should not start its time again later than the data arrived.
+    """
+    buffer = [hyperframe.frame.SettingsFrame().serialize(), h2_response_headers(1)]
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    async with httpcore2.AsyncHTTP2Connection(origin, PushStream(buffer)) as conn:
+        async with conn.stream("GET", "https://example.com/") as response:
+            async with anyio.create_task_group() as task_group:
+
+                async def push() -> None:
+                    await anyio.sleep(0.1)
+                    buffer.append(hyperframe.frame.WindowUpdateFrame(stream_id=0, window_increment=1).serialize())
+
+                task_group.start_soon(response.aread)
+                await anyio.wait_all_tasks_blocked()
+                task_group.start_soon(push)
+                started = time.monotonic()
+                with pytest.raises(httpcore2.ReadTimeout):
+                    await conn.request("GET", "https://example.com/", extensions={"timeout": {"read": 0.5}})
+                assert 0.6 <= time.monotonic() - started < 0.9
+                task_group.cancel_scope.cancel()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("anyio_backend", ["asyncio"])  # On trio, the tests do not use the real clock.
+async def test_h2_answer_arrives_while_the_program_is_busy() -> None:
+    """
+    If the program is busy for longer than the read timeout, a request should still get an answer that has arrived.
+    """
+
+    class Stream(PushStream):
+        async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+            assert timeout != 0  # A real stream would not even look for data.
+            return await super().read(max_bytes, timeout)
+
+    end, other_end = (
+        hyperframe.frame.DataFrame(stream_id=stream_id, data=b"", flags=["END_STREAM"]).serialize()
+        for stream_id in (1, 3)
+    )
+    buffer = [hyperframe.frame.SettingsFrame().serialize(), h2_response_headers(1)]
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    extensions = {"timeout": {"read": 0.2}}
+    async with httpcore2.AsyncHTTP2Connection(origin, Stream(buffer)) as conn:
+        async with conn.stream("GET", "https://example.com/", extensions=extensions) as response:
+            async with anyio.create_task_group() as task_group:
+
+                async def work() -> None:
+                    await response.aread()
+                    buffer.append(h2_response_headers(3) + other_end)
+                    time.sleep(0.3)
+
+                task_group.start_soon(work)
+                await anyio.wait_all_tasks_blocked()
+                buffer.append(end)
+                other_response = await conn.request("GET", "https://example.com/", extensions=extensions)
+                assert other_response.status == 200

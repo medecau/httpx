@@ -169,6 +169,7 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
         self._reading = False
         self._waiting: dict[AsyncEvent, Callable[[], bool]] = {}
         self._read_count = 0
+        self._last_read = 0.0
 
         # Connection terminated events are stored as state since
         # we need to handle them for all streams.
@@ -552,9 +553,13 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
                         reads = self._reading = True
                     if self._read_count != read_count:
                         # Data for any request starts the time again.
+                        started = time.monotonic() if read_count == -1 else self._last_read
                         read_count = self._read_count
                         last_chance = False
-                        deadline = math.inf if read_timeout is None else time.monotonic() + read_timeout
+                        deadline = math.inf if read_timeout is None else started + read_timeout
+                    if reads and read_timeout is not None:
+                        # The program may have been busy since the last data, so look at least once for new data.
+                        deadline = max(deadline, time.monotonic() + min(read_timeout, self.LAST_CHANCE))
                 timeout = time_left(deadline if permit_deadline is None else min(deadline, permit_deadline))
 
                 if reads:
@@ -766,6 +771,7 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
 
         try:
             data = await self._network_stream.read(self.READ_NUM_BYTES, timeout)
+            self._last_read = time.monotonic()
             self._read_count += 1
             if data == b"":
                 raise RemoteProtocolError("Server disconnected")
