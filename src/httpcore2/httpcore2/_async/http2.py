@@ -225,15 +225,13 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
                         break
                     self._max_streams_deficit -= 1
 
-        if not self.is_available():
-            await self._max_streams_semaphore.release()
-            raise self._failure_before_request()
-
         headers_exc: Exception | None = None
         try:
             # Threads have to open their streams one at a time: the server expects increasing stream IDs, and each
             # block of headers depends on the ones before it.
             with self._h2_lock:
+                if not self.is_available():
+                    raise self._failure_before_request()
                 stream_id = self._h2_state.get_next_available_stream_id()
                 self._events[stream_id] = []
                 if self._state == HTTPConnectionState.IDLE:
@@ -249,6 +247,9 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
             self._request_count -= 1
             await self._max_streams_semaphore.release()
             raise ConnectionNotAvailable()
+        except (ConnectionNotAvailable, TimeoutException):
+            await self._max_streams_semaphore.release()
+            raise
 
         try:
             kwargs = {"request": request, "stream_id": stream_id}

@@ -360,6 +360,7 @@ class AsyncConnectionPool(AsyncRequestInterface):
             for idx, connection in enumerate(available_connections):
                 if connection.can_handle_request(origin):
                     pool_request.assign_to_connection(connection)
+                    request_connections.add(connection)
                     if connection.is_idle() and not connection.can_multiplex():
                         # An idle HTTP/1.1 connection can only take this
                         # single request until it is released.
@@ -373,7 +374,7 @@ class AsyncConnectionPool(AsyncRequestInterface):
                     new_connection_budget -= 1
                     continue
                 for idx, connection in enumerate(available_connections):
-                    if connection.is_idle():
+                    if connection.is_idle() and connection not in request_connections:
                         del available_connections[idx]
                         self._connections.remove(connection)
                         closing_connections.append(connection)

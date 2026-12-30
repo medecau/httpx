@@ -1041,3 +1041,23 @@ async def test_pool_timeout_includes_the_wait_for_a_connection_that_cannot_be_us
                 await anyio.sleep(0.3)
     assert len(timeouts) == 3
     assert timeouts[-1] is not None and timeouts[-1] < 0.15
+
+
+@pytest.mark.anyio
+async def test_connection_pool_keeps_idle_connection_of_a_starting_request() -> None:
+    """
+    An HTTP/2 connection is still idle when a request has just been assigned to it. The pool must not close it to make
+    room for another host, which only threads are fast enough to ask for.
+    """
+    end = hyperframe.frame.DataFrame(stream_id=1, data=b"", flags=["END_STREAM"]).serialize()
+    network_backend = SlowReadBackend([hyperframe.frame.SettingsFrame().serialize(), h2_response_headers(1) + end])
+    async with httpcore2.AsyncConnectionPool(
+        http1=False, http2=True, max_connections=1, network_backend=network_backend
+    ) as pool:
+        await pool.request("GET", "http://example.com/")
+        connections = pool.connections
+        for url in ("http://example.com/", "http://example.org/"):
+            pool._requests.append(AsyncPoolRequest(httpcore2.Request("GET", url)))
+        assert pool._assign_requests_to_connections() == []
+        assert pool.connections == connections
+        assert [request.is_queued() for request in pool._requests] == [False, True]
