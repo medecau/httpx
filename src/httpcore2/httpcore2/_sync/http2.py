@@ -165,8 +165,9 @@ class HTTP2Connection(ConnectionInterface):
         ] = {}
 
         # One request at a time reads from the network, for all of them. The others wait for an event of their own,
-        # which is stored with the condition that they wait for. `_h2_lock` guards all three.
+        # which is stored with the condition that they wait for. `_h2_lock` guards all of these.
         self._reading = False
+        self._reading_stream_id: int | None = None
         self._waiting: dict[Event, Callable[[], bool]] = {}
         self._read_count = 0
         self._last_read = 0.0
@@ -551,6 +552,7 @@ class HTTP2Connection(ConnectionInterface):
                         self._waiting[turn] = ready
                     else:
                         reads = self._reading = True
+                        self._reading_stream_id = stream_id
                     if self._read_count != read_count:
                         # Data for any request starts the time again.
                         started = time.monotonic() if read_count == -1 else self._last_read
@@ -694,6 +696,9 @@ class HTTP2Connection(ConnectionInterface):
                 return
             self._wake_waiting()
             cancelled = self._is_alive() and self._cancel_stream(stream_id, events)
+            if cancelled and self._reading and self._reading_stream_id == stream_id:
+                # Another task still reads this response, and waits for the network. The answer to a PING lets it go on.
+                self._h2_state.ping(bytes(8))
         try:
             # If a request is writing at the moment, it sends the new frames as well. (If a thread finishes its write
             # at this very moment, they wait for the next one.)

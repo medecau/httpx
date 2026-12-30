@@ -1108,20 +1108,26 @@ async def test_h2_read_timeout_while_the_answer_is_read() -> None:
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("reads_for_all", [True, False])
-async def test_h2_response_closed_while_another_task_reads_it(reads_for_all: bool) -> None:
+@pytest.mark.parametrize(
+    "reads_for_all, answers_ping, error",
+    [(False, False, httpcore2.ReadError), (True, True, httpcore2.ReadError), (True, False, httpcore2.ReadTimeout)],
+)
+async def test_h2_response_closed_while_another_task_reads_it(
+    reads_for_all: bool, answers_ping: bool, error: type[Exception]
+) -> None:
     """
     The task that reads should notice it, and its timeout must not affect the other requests.
     """
     buffer = [hyperframe.frame.SettingsFrame().serialize(), h2_response_headers(1), h2_response_headers(3)]
     origin = httpcore2.Origin(b"https", b"example.com", 443)
-    async with httpcore2.AsyncHTTP2Connection(origin, PushStream(buffer)) as conn:
+    stream = PushStream(buffer)
+    async with httpcore2.AsyncHTTP2Connection(origin, stream) as conn:
         async with conn.stream("GET", "https://example.com/") as other:
             extensions = {"timeout": {"read": 0.05}}
             async with conn.stream("GET", "https://example.com/", extensions=extensions) as closed:
 
                 async def read() -> None:
-                    with pytest.raises(httpcore2.ReadTimeout if reads_for_all else httpcore2.ReadError):
+                    with pytest.raises(error):
                         await closed.aread()
 
                 async with anyio.create_task_group() as task_group:
@@ -1129,6 +1135,11 @@ async def test_h2_response_closed_while_another_task_reads_it(reads_for_all: boo
                         task_group.start_soon(start)
                         await anyio.wait_all_tasks_blocked()
                     await closed.aclose()
+                    ping = hyperframe.frame.PingFrame(stream_id=0, opaque_data=bytes(8))
+                    assert stream.written[-1].endswith(ping.serialize()) == reads_for_all
+                    if answers_ping:
+                        ping.flags.add("ACK")
+                        buffer.append(ping.serialize())
                     await anyio.sleep(0.1)
                     data = hyperframe.frame.DataFrame(stream_id=1, data=b"data", flags=["END_STREAM"])
                     buffer.append(data.serialize())
