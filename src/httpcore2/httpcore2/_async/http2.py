@@ -5,7 +5,7 @@ import logging
 import re
 import time
 import types
-from collections.abc import AsyncGenerator, AsyncIterable
+from collections.abc import AsyncGenerator, AsyncIterable, Callable
 from typing import Any, Self
 
 import h2.config
@@ -17,9 +17,17 @@ import h2.settings
 import hpack
 
 from .._backends.base import AsyncNetworkStream
-from .._exceptions import ConnectionNotAvailable, LocalProtocolError, RemoteProtocolError, TimeoutException, WriteError
+from .._exceptions import (
+    ConnectionNotAvailable,
+    LocalProtocolError,
+    PoolTimeout,
+    ReadTimeout,
+    RemoteProtocolError,
+    TimeoutException,
+    WriteError,
+)
 from .._models import Origin, Request, Response
-from .._synchronization import AsyncLock, AsyncSemaphore, AsyncShieldCancellation, AsyncThreadLock
+from .._synchronization import AsyncEvent, AsyncLock, AsyncSemaphore, AsyncShieldCancellation, AsyncThreadLock
 from .._trace import Trace
 from .._utils import safe_async_iterate
 from .interfaces import AsyncConnectionInterface
@@ -106,7 +114,6 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
         self._request_count = 0
         self._init_lock = AsyncLock()
         self._state_lock = AsyncLock()
-        self._read_lock = AsyncLock()
         self._write_lock = AsyncLock()
         # Held for each use of `_h2_state`, which is not thread-safe. Never do I/O while holding it.
         self._h2_lock = AsyncThreadLock()
@@ -119,6 +126,12 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
             int,
             list[h2.events.ResponseReceived | h2.events.DataReceived | h2.events.StreamEnded | h2.events.StreamReset,],
         ] = {}
+
+        # One request at a time reads from the network, for all of them. The others wait for an event of their own,
+        # which is stored with the ID of the stream whose events they need, if any. `_h2_lock` guards all three.
+        self._reading = False
+        self._waiting: dict[AsyncEvent, int | None] = {}
+        self._read_count = 0
 
         # Connection terminated events are stored as state since
         # we need to handle them for all streams.
@@ -410,23 +423,76 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
 
         Will read more data from the network if required.
         """
-        while not self._events.get(stream_id):
-            async with self._read_lock:
-                if not self._events.get(stream_id):
-                    await self._receive_events(request, stream_id)
-            await self._write_outgoing_data(request)
+        if not self._events.get(stream_id):
+            await self._wait_for_data(request, lambda: bool(self._events.get(stream_id)), stream_id)
         event = self._events[stream_id].pop(0)
         if isinstance(event, h2.events.StreamReset):
             raise RemoteProtocolError(event)
         return event
 
+    async def _wait_for_data(self, request: Request, ready: Callable[[], bool], stream_id: int | None = None) -> None:
+        """
+        Wait until data from the network makes `ready()` true.
+
+        Requests do not queue for their turn to read. The answer to one of them may arrive while it is in the queue,
+        and it would get it only after all requests in front of it had received something too.
+        """
+        timeout = request.extensions.get("timeout", {}).get("read")
+        while True:
+            with self._h2_lock:
+                if ready():
+                    return
+                turn = AsyncEvent() if self._reading else None
+                if turn is None:
+                    self._reading = True
+                else:
+                    self._waiting[turn] = stream_id
+                read_count = self._read_count
+
+            if turn is None:
+                try:
+                    await self._receive_events(request, stream_id)
+                    self._read_count += 1
+                finally:
+                    with self._h2_lock:
+                        self._reading = False
+                        self._wake_waiting()
+                await self._write_outgoing_data(request)
+                continue
+
+            try:
+                await turn.wait(timeout)
+            except BaseException as exc:
+                with self._h2_lock:
+                    if turn in self._waiting:
+                        del self._waiting[turn]
+                    elif not self._reading:
+                        # This request was woken to read next, so another one has to do it.
+                        self._wake_waiting()
+                if not isinstance(exc, PoolTimeout):
+                    raise
+                # Data for any request starts the time again, as it does for the request that reads.
+                if self._read_count == read_count:
+                    # The request that reads may have more time, but no new ones should join it on this connection.
+                    self._connection_error = True
+                    raise ReadTimeout("The server sent nothing on a shared connection") from None
+
+    def _wake_waiting(self) -> None:
+        """
+        Wake the requests that have received something, and one more, which reads next if nobody else does.
+        """
+        reader_found = False
+        for turn, stream_id in list(self._waiting.items()):
+            # A request without a stream ID waits for something else than events, and has to look for itself.
+            has_received = stream_id is None or bool(self._events.get(stream_id))
+            if has_received or not reader_found:
+                reader_found = reader_found or not has_received
+                del self._waiting[turn]
+                turn.set()
+
     async def _receive_events(self, request: Request, stream_id: int | None = None) -> None:
         """
         Read some data from the network and dispatch the resulting events.
-
-        The caller holds `_read_lock`, re-checks what it is waiting for after
-        acquiring it, since another task may have read it in the meantime, and
-        flushes outgoing data once the lock is released.
         """
         if self._connection_terminated is not None:
             last_stream_id = self._connection_terminated.last_stream_id
@@ -471,7 +537,7 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
             self._h2_state.local_settings.max_concurrent_streams,
         )
         if new_max_streams and new_max_streams != self._max_streams:
-            # Never wait for permits while holding the read lock.
+            # Never wait for permits here: no other request can read in the meantime.
             while new_max_streams > self._max_streams:
                 if self._max_streams_deficit > 0:
                     self._max_streams_deficit -= 1
@@ -642,12 +708,7 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
         WindowUpdated frames have increased the flow rate.
         https://tools.ietf.org/html/rfc7540#section-6.9
         """
-        while self._outgoing_flow(stream_id) <= 0:
-            async with self._read_lock:
-                if self._outgoing_flow(stream_id) > 0:
-                    continue
-                await self._receive_events(request)
-            await self._write_outgoing_data(request)
+        await self._wait_for_data(request, lambda: self._outgoing_flow(stream_id) > 0)
 
     # Interface for connection pooling...
 

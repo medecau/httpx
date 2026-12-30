@@ -389,6 +389,57 @@ def test_http2_connection_with_concurrent_uploads() -> None:
             nursery.start_soon(upload)
 
 
+class OneAnswerStream(SlowServerStream):
+    """
+    Answers the last of three requests, and the other two only after the client has delivered that answer.
+    """
+
+    delivered = False
+
+    def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+        while len(self._buffer) == 2 and self.headers_frames_received < 4:
+            concurrency.sleep(0)
+        if len(self._buffer) == 2:
+            concurrency.sleep(0.05)  # By now, all requests wait.
+        attempts = 0
+        while len(self._buffer) == 1 and not self.delivered:
+            concurrency.sleep(0.01)
+            attempts += 1
+            assert attempts < 200, "The answer was held back"
+        return super().read(max_bytes, timeout)
+
+
+
+def test_http2_answer_is_not_held_back() -> None:
+    """
+    An answer that has arrived is delivered at once, even if other requests have waited longer for theirs.
+    """
+
+    def answer(stream_id: int) -> bytes:
+        return hyperframe.frame.HeadersFrame(
+            stream_id=stream_id,
+            data=hpack.Encoder().encode([(b":status", b"200")]),
+            flags=["END_HEADERS", "END_STREAM"],
+        ).serialize()
+
+    settings = hyperframe.frame.SettingsFrame().serialize()
+    stream = OneAnswerStream([settings + answer(1), answer(7), answer(3) + answer(5)])
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    with httpcore2.HTTP2Connection(origin=origin, stream=stream) as conn:
+        conn.request("GET", "https://example.com/")
+
+        def fetch() -> None:
+            response = conn.request("GET", "https://example.com/")
+            assert response.status == 200
+            stream.delivered = True
+
+        with concurrency.open_nursery() as nursery:
+            for _ in range(3):
+                nursery.start_soon(fetch)
+
+    assert stream.headers_frames_received == 4
+
+
 
 def test_http2_connection_attempt_close() -> None:
     """

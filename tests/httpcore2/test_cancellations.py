@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 from collections.abc import Iterable
 from functools import partial
 from typing import Any
@@ -804,3 +805,82 @@ async def test_h2_close_response_during_a_write() -> None:
             await anyio.sleep(0.1)
             assert stream.written == hyperframe.frame.RstStreamFrame(stream_id=1, error_code=8).serialize()
             task_group.cancel_scope.cancel()
+
+
+@pytest.mark.anyio
+async def test_h2_read_timeout_while_another_request_reads() -> None:
+    """
+    The read timeout of a request applies while another one, which has more time, reads for both. Any data starts the
+    time again.
+    """
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    buffer = [hyperframe.frame.SettingsFrame().serialize()]
+
+    class Stream(SlowReadStream):
+        async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+            with anyio.move_on_after(timeout):
+                await anyio.sleep(0.03)
+                return await super().read(max_bytes, timeout)
+            raise httpcore2.ReadTimeout()  # pragma: no cover
+
+    async with httpcore2.AsyncHTTP2Connection(origin, Stream(buffer)) as conn:
+
+        async def wait_for_answer() -> None:
+            # On trio, it may happen that the last request reads for all of them when the data ends.
+            with contextlib.suppress(httpcore2.ReadTimeout):
+                await conn.request("GET", "https://example.com/")
+
+        with anyio.fail_after(5):
+            async with anyio.create_task_group() as task_group:
+                for _ in range(2):
+                    task_group.start_soon(wait_for_answer)
+                await anyio.sleep(0.04)
+                buffer.extend([hyperframe.frame.PingFrame(opaque_data=b"12345678").serialize()] * 4)
+                with pytest.raises(httpcore2.ReadTimeout):
+                    await conn.request("GET", "https://example.com/", extensions={"timeout": {"read": 0.05}})
+                assert buffer == []
+                assert not conn.is_available() and not conn.is_closed()
+                task_group.cancel_scope.cancel()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("anyio_backend", ["asyncio"])
+async def test_h2_task_cancellation_of_the_next_reader() -> None:
+    """
+    `Task.cancel()` of the request that was just woken to read next should wake another one.
+    """
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    end = hyperframe.frame.DataFrame(stream_id=5, data=b"", flags=["END_STREAM"]).serialize()
+    readable = anyio.Event()
+
+    class Stream(httpcore2.AsyncMockStream):
+        async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+            if self._buffer[0] is answer:
+                await readable.wait()
+            return await super().read(max_bytes, timeout)
+
+    answer = h2_response_headers(1)
+    stream = Stream([hyperframe.frame.SettingsFrame().serialize(), answer, h2_response_headers(5) + end])
+    async with httpcore2.AsyncHTTP2Connection(origin, stream) as conn:
+
+        async def trace(name: str, info: dict[str, Any]) -> None:
+            if name == "http2.receive_response_headers.complete":
+                requests[1].cancel()
+
+        async def first() -> None:
+            async with conn.stream("GET", "https://example.com/", extensions={"trace": trace}):
+                pass
+
+        async def get() -> int:
+            return (await conn.request("GET", "https://example.com/")).status
+
+        requests: list[asyncio.Task[int | None]] = [asyncio.create_task(first())]
+        await anyio.wait_all_tasks_blocked()
+        requests += [asyncio.create_task(get()) for _ in range(2)]
+        await anyio.wait_all_tasks_blocked()
+        readable.set()
+        with anyio.fail_after(2):
+            await requests[0]
+            with pytest.raises(asyncio.CancelledError):
+                await requests[1]
+            assert await requests[2] == 200
