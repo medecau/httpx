@@ -117,6 +117,8 @@ class H2Connection(h2.connection.H2Connection):
 class AsyncHTTP2Connection(AsyncConnectionInterface):
     READ_NUM_BYTES = 64 * 1024
     CONFIG = h2.config.H2Configuration(validate_inbound_headers=False)
+    # How much longer a request waits for the one that reads than for the server.
+    LAST_CHANCE = 0.1
     # A queued piece of a response that is smaller than this is joined with the next one.
     SMALL_DATA_SIZE = 1024
     # How long closing a response may take to tell the server that nobody reads the rest.
@@ -520,6 +522,7 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
         read_timeout = request.extensions.get("timeout", {}).get("read")
         read_count = -1
         deadline = math.inf
+        last_chance = False
         while True:
             with self._h2_lock:
                 if ready():
@@ -532,6 +535,7 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
                 if self._read_count != read_count:
                     # Data for any request starts the time again.
                     read_count = self._read_count
+                    last_chance = False
                     deadline = math.inf if read_timeout is None else time.monotonic() + read_timeout
             timeout = time_left(deadline if permit_deadline is None else min(deadline, permit_deadline))
 
@@ -559,6 +563,12 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
                 if self._read_count == read_count:
                     if permit_deadline is not None:
                         raise
+                    if not last_chance:
+                        # If the whole program was paused, the data may be there, but the request that reads had no time
+                        # to receive it yet.
+                        last_chance = True
+                        deadline = time.monotonic() + self.LAST_CHANCE
+                        continue
                     # The request that reads may have more time, but no new ones should join it on this connection.
                     self._connection_error = True
                     raise ReadTimeout("The server sent nothing on a shared connection") from None

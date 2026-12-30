@@ -1085,6 +1085,32 @@ async def test_h2_stream_is_cancelled_after_a_read_timeout() -> None:
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("anyio_backend", [("trio", {"clock": MockClock(autojump_threshold=0)})])
+async def test_h2_read_timeout_while_the_answer_is_read() -> None:
+    """
+    If the whole program was paused, the time of a waiting request may be over just before the request that reads for
+    all receives the answer.
+    """
+    buffer = [hyperframe.frame.SettingsFrame().serialize(), h2_response_headers(1)]
+    end = hyperframe.frame.DataFrame(stream_id=3, data=b"", flags=["END_STREAM"]).serialize()
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    async with httpcore2.AsyncHTTP2Connection(origin, PushStream(buffer)) as conn:
+        async with conn.stream("GET", "https://example.com/") as response:
+            async with anyio.create_task_group() as task_group:
+
+                async def get() -> None:
+                    result = await conn.request("GET", "https://example.com/", extensions={"timeout": {"read": 0.05}})
+                    assert result.status == 200
+                    task_group.cancel_scope.cancel()
+
+                task_group.start_soon(response.aread)
+                await anyio.wait_all_tasks_blocked()
+                task_group.start_soon(get)
+                await anyio.sleep(0.1)
+                buffer.append(h2_response_headers(3) + end)
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("reads_for_all", [True, False])
 async def test_h2_response_closed_while_another_task_reads_it(reads_for_all: bool) -> None:
     """
