@@ -241,6 +241,24 @@ async def test_http2_connection_with_goaway() -> None:
 
 
 @pytest.mark.anyio
+async def test_http2_goaway_that_disowns_a_running_response() -> None:
+    """
+    A request cannot be sent again if the application already has the start of its answer.
+    """
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    headers = hyperframe.frame.HeadersFrame(
+        stream_id=3, data=hpack.Encoder().encode([(b":status", b"200")]), flags=["END_HEADERS"]
+    ).serialize()
+    goaway = hyperframe.frame.GoAwayFrame(stream_id=0, last_stream_id=1, error_code=0).serialize()
+    stream = httpcore2.AsyncMockStream([hyperframe.frame.SettingsFrame().serialize(), h2_response(1), headers, goaway])
+    async with httpcore2.AsyncHTTP2Connection(origin=origin, stream=stream) as conn:
+        await conn.request("GET", "https://example.com/")
+        async with conn.stream("GET", "https://example.com/") as response:
+            with pytest.raises(httpcore2.RemoteProtocolError):
+                await response.aread()
+
+
+@pytest.mark.anyio
 async def test_http2_connection_with_negative_flow_control_window() -> None:
     """A negative stream flow-control window must be awaited, not sent into.
 

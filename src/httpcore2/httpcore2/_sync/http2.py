@@ -508,7 +508,11 @@ class HTTP2Connection(ConnectionInterface):
         Iterator that returns the bytes of the response body for a given stream ID.
         """
         while True:
-            event = self._receive_stream_event(request, stream_id)
+            try:
+                event = self._receive_stream_event(request, stream_id)
+            except ConnectionNotAvailable:
+                # The server claims that it has not seen the request, but the application has the start of the answer.
+                raise RemoteProtocolError(self._connection_terminated) from None
             if isinstance(event, h2.events.DataReceived):
                 assert event.flow_controlled_length is not None
                 assert event.data is not None
