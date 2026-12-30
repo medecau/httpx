@@ -1080,12 +1080,30 @@ async def test_pool_timeout_includes_the_wait_for_a_connection_that_cannot_be_us
     assert timeouts[-1] is not None and timeouts[-1] < 0.15
 
 
+class PushBuffer(list[bytes]):
+    """
+    The buffer of a `PushStream`, which tells it about new data.
+
+    If the stream looked for data in intervals instead, it could stay in step with `anyio.wait_all_tasks_blocked()`,
+    which looks every 100 ms on asyncio, and would then never find it blocked.
+    """
+
+    changed: anyio.Event | None = None
+
+    def append(self, data: bytes) -> None:
+        super().append(data)
+        if self.changed is not None:
+            self.changed.set()
+
+
 class PushStream(SlowReadStream):
     """
     A stream whose reads wait until the test has put something into the buffer, or until their timeout ends.
     """
 
-    def __init__(self, buffer: list[bytes]) -> None:
+    _buffer: PushBuffer
+
+    def __init__(self, buffer: PushBuffer) -> None:
         super().__init__(buffer)
         self.written: list[bytes] = []
 
@@ -1095,7 +1113,8 @@ class PushStream(SlowReadStream):
     async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
         with anyio.move_on_after(timeout):
             while not self._buffer:
-                await anyio.sleep(0.01)
+                self._buffer.changed = anyio.Event()
+                await self._buffer.changed.wait()
             return self._buffer.pop(0)
         raise httpcore2.ReadTimeout()
 
@@ -1106,7 +1125,7 @@ async def test_h2_stream_is_cancelled_after_a_read_timeout() -> None:
     After a read timeout, the connection takes no new requests, but a running one may go on. The server should not send
     it the answers that nobody waits for any more, because they would use up the flow-control window.
     """
-    buffer = [hyperframe.frame.SettingsFrame().serialize(), h2_response_headers(1)]
+    buffer = PushBuffer([hyperframe.frame.SettingsFrame().serialize(), h2_response_headers(1)])
     stream = PushStream(buffer)
     async with httpcore2.AsyncHTTP2Connection(httpcore2.Origin(b"https", b"example.com", 443), stream) as conn:
         async with conn.stream("GET", "https://example.com/") as response:
@@ -1128,7 +1147,7 @@ async def test_h2_read_timeout_while_the_answer_is_read() -> None:
     If the whole program was paused, the time of a waiting request may be over just before the request that reads for
     all receives the answer.
     """
-    buffer = [hyperframe.frame.SettingsFrame().serialize(), h2_response_headers(1)]
+    buffer = PushBuffer([hyperframe.frame.SettingsFrame().serialize(), h2_response_headers(1)])
     end = hyperframe.frame.DataFrame(stream_id=3, data=b"", flags=["END_STREAM"]).serialize()
     origin = httpcore2.Origin(b"https", b"example.com", 443)
     async with httpcore2.AsyncHTTP2Connection(origin, PushStream(buffer)) as conn:
@@ -1158,7 +1177,7 @@ async def test_h2_response_closed_while_another_task_reads_it(
     """
     The task that reads should notice it, and its timeout must not affect the other requests.
     """
-    buffer = [hyperframe.frame.SettingsFrame().serialize(), h2_response_headers(1), h2_response_headers(3)]
+    buffer = PushBuffer([hyperframe.frame.SettingsFrame().serialize(), h2_response_headers(1), h2_response_headers(3)])
     origin = httpcore2.Origin(b"https", b"example.com", 443)
     stream = PushStream(buffer)
     async with httpcore2.AsyncHTTP2Connection(origin, stream) as conn:
@@ -1194,7 +1213,7 @@ async def test_h2_refused_request_does_not_share_its_stream_id() -> None:
     """
     end = [hyperframe.frame.DataFrame(stream_id=i, data=b"", flags=["END_STREAM"]).serialize() for i in (1, 5)]
     settings = hyperframe.frame.SettingsFrame().serialize()
-    buffer = [settings, h2_response_headers(1) + end[0], h2_response_headers(5) + end[1]]
+    buffer = PushBuffer([settings, h2_response_headers(1) + end[0], h2_response_headers(5) + end[1]])
     origin = httpcore2.Origin(b"https", b"example.com", 443)
     go_on = anyio.Event()
 
@@ -1225,7 +1244,7 @@ async def test_h2_request_waiting_for_a_silent_server(timeout: str, error: type[
     A request that waits for a stream has its pool timeout, and without one the read timeout.
     """
     origin = httpcore2.Origin(b"https", b"example.com", 443)
-    stream = PushStream([hyperframe.frame.WindowUpdateFrame(stream_id=0, window_increment=1).serialize()])
+    stream = PushStream(PushBuffer([hyperframe.frame.WindowUpdateFrame(stream_id=0, window_increment=1).serialize()]))
     async with httpcore2.AsyncHTTP2Connection(origin, stream) as conn:
 
         async def body() -> AsyncIterator[bytes]:
@@ -1252,7 +1271,7 @@ async def test_h2_trace_callback_of_a_request_waiting_for_a_stream() -> None:
         await conn.request("GET", "https://example.com/", extensions={"trace": trace})
         yield b""  # pragma: no cover
 
-    stream = PushStream([hyperframe.frame.SettingsFrame().serialize()])
+    stream = PushStream(PushBuffer([hyperframe.frame.SettingsFrame().serialize()]))
     async with httpcore2.AsyncHTTP2Connection(origin, stream) as conn:
         with pytest.raises(ZeroDivisionError):
             await conn.request("POST", "https://example.com/", headers={"content-length": "1"}, content=body())
@@ -1263,7 +1282,7 @@ async def test_h2_upload_after_another_request_read_invalid_data() -> None:
     """
     An upload should report what ended the connection, and not that h2 refuses to send more on it.
     """
-    buffer = [hyperframe.frame.SettingsFrame().serialize(), h2_response_headers(1)]
+    buffer = PushBuffer([hyperframe.frame.SettingsFrame().serialize(), h2_response_headers(1)])
     origin = httpcore2.Origin(b"https", b"example.com", 443)
     async with httpcore2.AsyncHTTP2Connection(origin, PushStream(buffer)) as conn:
 
@@ -1284,8 +1303,8 @@ async def test_connection_pool_replaces_unusable_connection_of_a_waiting_request
     A connection may fail while its only request waits for a stream. It must not keep its slot of the pool.
     """
     end = hyperframe.frame.DataFrame(stream_id=1, data=b"", flags=["END_STREAM"]).serialize()
-    first: list[bytes] = []
-    buffers = [first, [hyperframe.frame.SettingsFrame().serialize(), h2_response_headers(1) + end]]
+    first = PushBuffer()
+    buffers = [first, PushBuffer([hyperframe.frame.SettingsFrame().serialize(), h2_response_headers(1) + end])]
 
     class Backend(httpcore2.AsyncMockBackend):
         async def connect_tcp(self, *args: Any, **kwargs: Any) -> httpcore2.AsyncNetworkStream:
@@ -1346,7 +1365,7 @@ async def test_h2_reads_do_not_wake_requests_that_cannot_go_on(monkeypatch: pyte
 
     monkeypatch.setattr(http2, "AsyncEvent", CountedEvent)
     settings = hyperframe.frame.SettingsFrame(settings={hyperframe.frame.SettingsFrame.INITIAL_WINDOW_SIZE: 0})
-    buffer = [settings.serialize(), h2_response_headers(1)]
+    buffer = PushBuffer([settings.serialize(), h2_response_headers(1)])
     origin = httpcore2.Origin(b"https", b"example.com", 443)
     async with httpcore2.AsyncHTTP2Connection(origin, PushStream(buffer)) as conn:
         async with conn.stream("GET", "https://example.com/") as response:
@@ -1369,7 +1388,7 @@ async def test_h2_reset_of_an_upload_that_waits() -> None:
     """
     settings = hyperframe.frame.SettingsFrame(settings={hyperframe.frame.SettingsFrame.INITIAL_WINDOW_SIZE: 0})
     end = [hyperframe.frame.DataFrame(stream_id=i, data=b"", flags=["END_STREAM"]).serialize() for i in (1, 5)]
-    buffer = [settings.serialize(), h2_response_headers(1)]
+    buffer = PushBuffer([settings.serialize(), h2_response_headers(1)])
     origin = httpcore2.Origin(b"https", b"example.com", 443)
 
     async def upload() -> None:
@@ -1385,9 +1404,10 @@ async def test_h2_reset_of_an_upload_that_waits() -> None:
                 await anyio.wait_all_tasks_blocked()
                 buffer.append(hyperframe.frame.RstStreamFrame(stream_id=3).serialize())
                 await anyio.sleep(0.1)
-                buffer.append(h2_response_headers(5) + end[1])
                 # h2 forgets closed streams when a new one starts.
-                assert (await conn.request("GET", "https://example.com/")).status == 200
+                task_group.start_soon(conn.request, "GET", "https://example.com/")
+                await anyio.wait_all_tasks_blocked()
+                buffer.append(h2_response_headers(5) + end[1])
                 buffer.append(end[0])
         assert response.content == b""
         assert conn.is_idle()
@@ -1434,7 +1454,7 @@ async def test_connection_pool_close_ends_waiting_requests(http2: bool) -> None:
     """
     limit = hyperframe.frame.SettingsFrame(settings={hyperframe.frame.SettingsFrame.MAX_CONCURRENT_STREAMS: 1})
     answer = [limit.serialize(), h2_response_headers(1)] if http2 else [b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n"]
-    buffers = [answer]
+    buffers = [PushBuffer(answer)]
 
     class Backend(httpcore2.AsyncMockBackend):
         async def connect_tcp(self, *args: Any, **kwargs: Any) -> httpcore2.AsyncNetworkStream:
@@ -1462,7 +1482,7 @@ async def test_h2_read_timeout_counts_from_the_last_data() -> None:
     """
     A request that waits for another one to read should not start its time again later than the data arrived.
     """
-    buffer = [hyperframe.frame.SettingsFrame().serialize(), h2_response_headers(1)]
+    buffer = PushBuffer([hyperframe.frame.SettingsFrame().serialize(), h2_response_headers(1)])
     origin = httpcore2.Origin(b"https", b"example.com", 443)
     async with httpcore2.AsyncHTTP2Connection(origin, PushStream(buffer)) as conn:
         async with conn.stream("GET", "https://example.com/") as response:
@@ -1498,7 +1518,7 @@ async def test_h2_answer_arrives_while_the_program_is_busy() -> None:
         hyperframe.frame.DataFrame(stream_id=stream_id, data=b"", flags=["END_STREAM"]).serialize()
         for stream_id in (1, 3)
     )
-    buffer = [hyperframe.frame.SettingsFrame().serialize(), h2_response_headers(1)]
+    buffer = PushBuffer([hyperframe.frame.SettingsFrame().serialize(), h2_response_headers(1)])
     origin = httpcore2.Origin(b"https", b"example.com", 443)
     extensions = {"timeout": {"read": 0.2}}
     async with httpcore2.AsyncHTTP2Connection(origin, Stream(buffer)) as conn:
@@ -1536,7 +1556,7 @@ async def test_h2_write_timeout_of_a_stalled_upload(silent: bool, other_request_
             return await super().read(max_bytes, timeout)
 
     settings = hyperframe.frame.SettingsFrame().serialize()
-    buffer = [settings, h2_response_headers(1)]
+    buffer = PushBuffer([settings, h2_response_headers(1)])
     origin = httpcore2.Origin(b"https", b"example.com", 443)
     async with httpcore2.AsyncHTTP2Connection(origin, PingStream(buffer)) as conn:
         async with conn.stream("GET", "https://example.com/") as response:
@@ -1588,7 +1608,7 @@ async def test_h2_write_timeout_of_uploads_that_share_a_slow_connection() -> Non
     ]
     answers = [h2_response_headers(stream_id) for stream_id in (1, 3, 5, 7)]
     update = hyperframe.frame.WindowUpdateFrame(0, window_increment=1000).serialize()
-    buffer = [hyperframe.frame.SettingsFrame().serialize(), update, update, update, b"".join(answers + end)]
+    buffer = PushBuffer([hyperframe.frame.SettingsFrame().serialize(), update, update, update, b"".join(answers + end)])
     origin = httpcore2.Origin(b"https", b"example.com", 443)
     async with httpcore2.AsyncHTTP2Connection(origin, SlowStream(buffer)) as conn:
         async with anyio.create_task_group() as task_group:
@@ -1607,7 +1627,7 @@ async def test_h2_upload_ends_when_the_server_resets_the_stream(answered: bool, 
     """
     end = hyperframe.frame.DataFrame(stream_id=1, data=b"", flags=["END_STREAM"]).serialize()
     reset = hyperframe.frame.RstStreamFrame(stream_id=3).serialize()
-    buffer = [hyperframe.frame.SettingsFrame().serialize(), h2_response_headers(1)]
+    buffer = PushBuffer([hyperframe.frame.SettingsFrame().serialize(), h2_response_headers(1)])
     answer = h2_response_headers(3) + hyperframe.frame.DataFrame(3, data=b"no", flags=["END_STREAM"]).serialize()
 
     async def body() -> AsyncIterator[bytes]:
@@ -1641,7 +1661,7 @@ async def test_h2_request_woken_to_read_leaves_without_reading() -> None:
     A request that was woken to read next may find that it does not have to, here because the connection was closed. It
     must then wake another one, or the running request would wait forever.
     """
-    buffer = [hyperframe.frame.WindowUpdateFrame(stream_id=0, window_increment=1).serialize()]
+    buffer = PushBuffer([hyperframe.frame.WindowUpdateFrame(stream_id=0, window_increment=1).serialize()])
     origin = httpcore2.Origin(b"https", b"example.com", 443)
     conn = httpcore2.AsyncHTTP2Connection(origin, PushStream(buffer))
     go_on = anyio.Event()
