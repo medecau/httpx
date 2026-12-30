@@ -1,5 +1,8 @@
+import contextlib
+import gc
 import logging
-from collections.abc import Iterable
+import weakref
+from collections.abc import AsyncIterator, Iterable
 from typing import Any
 
 import hpack
@@ -1004,6 +1007,30 @@ async def test_waiting_requests_get_the_connect_error(proxy: httpcore2.Proxy | N
             nursery.start_soon(fetch, pool)
 
     assert len(network_backend.timeouts) == 1
+
+
+@pytest.mark.parametrize("proxy", [None, httpcore2.Proxy("socks5://localhost:8080/")])
+@pytest.mark.trio
+async def test_failed_connection_does_not_keep_the_request(proxy: httpcore2.Proxy | None) -> None:
+    """
+    The body of a request may be large, and should not stay in memory until the garbage collector runs.
+    """
+
+    async def upload() -> AsyncIterator[bytes]:
+        yield b""  # pragma: no cover
+
+    body = upload()
+    reference = weakref.ref(body)
+    network_backend = FailingBackend([], failures=1, delay=0)
+    async with httpcore2.AsyncConnectionPool(proxy=proxy, network_backend=network_backend) as pool:
+        gc.disable()
+        try:
+            with contextlib.suppress(httpcore2.ConnectTimeout):
+                await pool.request("POST", "https://example.com/", content=body, extensions={"timeout": {"connect": 5}})
+            del body
+            assert reference() is None
+        finally:
+            gc.enable()
 
 
 @pytest.mark.trio

@@ -217,7 +217,7 @@ class AsyncSocks5Connection(AsyncConnectionInterface):
         self._connect_lock = AsyncLock()
         self._connection: AsyncConnectionInterface | None = None
         self._connect_failed = False
-        self._connect_error: ConnectError | ConnectTimeout = ConnectTimeout()
+        self._connect_error: tuple[type[ConnectError | ConnectTimeout], str] = (ConnectTimeout, "")
 
     async def handle_async_request(self, request: Request) -> Response:
         timeouts = request.extensions.get("timeout", {})
@@ -231,7 +231,8 @@ class AsyncSocks5Connection(AsyncConnectionInterface):
                     # This request waited while the attempt of another one failed, which counts towards its timeout.
                     timeout -= time.monotonic() - started
                     if timeout <= 0:
-                        raise self._connect_error
+                        error, message = self._connect_error
+                        raise error(message)
                 try:
                     # Connect to the proxy
                     stream = await self._connect_to_proxy(request, timeout)
@@ -312,7 +313,8 @@ class AsyncSocks5Connection(AsyncConnectionInterface):
                 return stream
             except (ConnectError, ConnectTimeout) as exc:
                 if retries_left <= 0:
-                    self._connect_error = exc
+                    # Not the exception itself: it would keep the request in memory, through its traceback.
+                    self._connect_error = (type(exc), str(exc))
                     raise
                 retries_left -= 1
                 delay = next(delays)

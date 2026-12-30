@@ -64,7 +64,7 @@ class HTTPConnection(ConnectionInterface):
         self._network_backend: NetworkBackend = SyncBackend() if network_backend is None else network_backend
         self._connection: ConnectionInterface | None = None
         self._connect_failed: bool = False
-        self._connect_error: ConnectError | ConnectTimeout = ConnectTimeout()
+        self._connect_error: tuple[type[ConnectError | ConnectTimeout], str] = (ConnectTimeout, "")
         self._request_lock = Lock()
         self._socket_options = socket_options
 
@@ -108,7 +108,8 @@ class HTTPConnection(ConnectionInterface):
             # This request waited while the attempt of another one failed, which counts towards its timeout.
             timeout -= time.monotonic() - started
             if timeout <= 0:
-                raise self._connect_error
+                error, message = self._connect_error
+                raise error(message)
 
         retries_left = self._retries
         delays = exponential_backoff(factor=RETRIES_BACKOFF_FACTOR)
@@ -152,7 +153,8 @@ class HTTPConnection(ConnectionInterface):
                 return stream
             except (ConnectError, ConnectTimeout) as exc:
                 if retries_left <= 0:
-                    self._connect_error = exc
+                    # Not the exception itself: it would keep the request in memory, through its traceback.
+                    self._connect_error = (type(exc), str(exc))
                     raise
                 retries_left -= 1
                 delay = next(delays)
