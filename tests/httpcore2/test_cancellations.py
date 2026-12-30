@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import time
 from collections.abc import AsyncIterator, Iterable
 from functools import partial
@@ -1594,6 +1595,44 @@ async def test_h2_write_timeout_of_uploads_that_share_a_slow_connection() -> Non
             for size in (65535, 1000, 1000, 1000):
                 task_group.start_soon(upload, size)
     assert not buffer
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("answered", [True, False])
+@pytest.mark.parametrize("size", [70000, 1])
+async def test_h2_upload_ends_when_the_server_resets_the_stream(answered: bool, size: int) -> None:
+    """
+    A server that does not want the rest of an upload may answer early, and reset the stream then. The upload should
+    end at once, whether it waits for the server or for the application, and the answer should not get lost.
+    """
+    end = hyperframe.frame.DataFrame(stream_id=1, data=b"", flags=["END_STREAM"]).serialize()
+    reset = hyperframe.frame.RstStreamFrame(stream_id=3).serialize()
+    buffer = [hyperframe.frame.SettingsFrame().serialize(), h2_response_headers(1)]
+    answer = h2_response_headers(3) + hyperframe.frame.DataFrame(3, data=b"no", flags=["END_STREAM"]).serialize()
+
+    async def body() -> AsyncIterator[bytes]:
+        yield bytes(size)
+        buffer.append(answer + reset if answered else reset)
+        await anyio.sleep(0.05)
+
+    async def large_body() -> AsyncIterator[bytes]:
+        buffer.append(answer + reset if answered else reset)
+        yield bytes(size)
+        raise AssertionError("Nobody needs more.")  # pragma: no cover
+
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    async with httpcore2.AsyncHTTP2Connection(origin, PushStream(buffer)) as conn:
+        with anyio.fail_after(5):
+            async with conn.stream("GET", "https://example.com/") as response:
+                async with anyio.create_task_group() as task_group:
+                    task_group.start_soon(response.aread)
+                    await anyio.wait_all_tasks_blocked()
+                    with contextlib.nullcontext() if answered else pytest.raises(httpcore2.RemoteProtocolError):
+                        content = body() if size == 1 else large_body()
+                        other_response = await conn.request("POST", "https://example.com/", content=content)
+                        assert other_response.content == b"no"
+                    buffer.append(end)
+        assert conn.is_idle()
 
 
 @pytest.mark.anyio

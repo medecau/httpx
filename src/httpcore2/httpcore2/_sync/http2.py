@@ -430,6 +430,8 @@ class HTTP2Connection(ConnectionInterface):
                 if remaining < 0:
                     raise LocalProtocolError("Too much data for declared Content-Length")
                 self._send_stream_data(request, stream_id, chunk)
+                if self._upload_is_over(stream_id):
+                    return
 
         if 0 < remaining < math.inf:
             raise LocalProtocolError("Too little data for declared Content-Length")
@@ -445,6 +447,8 @@ class HTTP2Connection(ConnectionInterface):
         while position < len(data):
             self._wait_for_outgoing_flow(request, stream_id)
             with self._h2_lock:
+                if self._upload_is_over(stream_id):
+                    return
                 # Another thread may have used up the flow in the meantime.
                 chunk = data[position : position + max(0, self._outgoing_flow(stream_id))]
                 if chunk:
@@ -457,6 +461,8 @@ class HTTP2Connection(ConnectionInterface):
         Send an empty data frame on on a given stream ID with the END_STREAM flag set.
         """
         with self._h2_lock:
+            if self._upload_is_over(stream_id):
+                return
             self._h2_state.end_stream(stream_id)
         self._write_outgoing_data(request)
 
@@ -628,10 +634,7 @@ class HTTP2Connection(ConnectionInterface):
         """
         reader_found = self._reading
         for turn, ready in list(self._waiting.items()):
-            try:
-                can_go_on = ready()
-            except h2.exceptions.ProtocolError:
-                can_go_on = True  # The server reset its stream. The request has to find out itself.
+            can_go_on = ready()
             # The garbage collector may close a response in the middle of this loop, which wakes requests too.
             if (can_go_on or not reader_found) and self._waiting.pop(turn, None) is not None:
                 reader_found = reader_found or not can_go_on
@@ -890,7 +893,9 @@ class HTTP2Connection(ConnectionInterface):
         """
         read_count = self._read_count
         try:
-            self._wait_for_data(request, lambda: self._outgoing_flow(stream_id) > 0, sending=True)
+            self._wait_for_data(
+                request, lambda: self._upload_is_over(stream_id) or self._outgoing_flow(stream_id) > 0, sending=True
+            )
         except PoolTimeout as exc:
             with self._h2_lock:
                 stream = self._h2_state.streams.get(stream_id)
@@ -900,6 +905,16 @@ class HTTP2Connection(ConnectionInterface):
                     # ones should join them on this connection.
                     self._connection_error = True
             raise WriteTimeout("The server did not allow more data to be sent") from exc
+
+    def _upload_is_over(self, stream_id: int) -> bool:
+        """
+        Whether the server takes no more data for a stream. It may have sent an answer before.
+        """
+        events = self._events.get(stream_id)
+        last = events[-1] if events else None
+        return isinstance(last, h2.events.StreamReset) or (
+            isinstance(last, h2.events.StreamEnded) and not self._is_alive()
+        )
 
     # Interface for connection pooling...
 

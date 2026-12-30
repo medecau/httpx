@@ -833,6 +833,21 @@ def test_http2_response_closed_early() -> None:
 
 
 
+def test_http2_upload_ends_when_the_server_answers_and_closes_the_connection() -> None:
+    """
+    After a GOAWAY frame, no more data can be sent. If the server has sent a complete answer before, it should not get
+    lost.
+    """
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    goaway = hyperframe.frame.GoAwayFrame(stream_id=0, last_stream_id=1, error_code=0).serialize()
+    stream = httpcore2.MockStream([hyperframe.frame.SettingsFrame().serialize(), h2_response(1), goaway])
+    with httpcore2.HTTP2Connection(origin=origin, stream=stream) as conn:
+        response = conn.request("POST", "https://example.com/", content=bytes(70000))
+        assert response.status == 200
+        assert conn.is_closed()
+
+
+
 def test_http2_response_closed_while_its_data_arrives() -> None:
     """
     Data that was read just before its response was closed goes back to the flow-control window as well.
