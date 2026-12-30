@@ -1,3 +1,6 @@
+from typing import Any
+
+import h2.errors
 import h2.settings
 import hpack
 import hyperframe.frame
@@ -663,6 +666,94 @@ class RecordingStream(httpcore2.MockStream):
             frame.parse_body(data[9 : 9 + length])
             self.frames.append(frame)
             data = data[9 + length :]
+
+
+
+def test_http2_response_closed_early() -> None:
+    """
+    Closing a response before its end cancels the stream at the server and gives its unread data back to the
+    flow-control window, at once even if another stream is active.
+    """
+    headers = [
+        hyperframe.frame.HeadersFrame(
+            stream_id=stream_id, data=hpack.Encoder().encode([(b":status", b"200")]), flags=["END_HEADERS"]
+        ).serialize()
+        for stream_id in (1, 3, 5)
+    ]
+    data = hyperframe.frame.DataFrame(stream_id=3, data=b"x" * 16384).serialize()
+    stream = RecordingStream(
+        [
+            hyperframe.frame.SettingsFrame(
+                settings={hyperframe.frame.SettingsFrame.MAX_CONCURRENT_STREAMS: 2}
+            ).serialize(),
+            headers[0],
+            headers[1] + data * 600,
+            # Sent before the server knew.
+            data,
+            headers[2],
+            hyperframe.frame.DataFrame(stream_id=5, data=b"response c", flags=["END_STREAM"]).serialize(),
+            hyperframe.frame.DataFrame(stream_id=1, data=b"response a", flags=["END_STREAM"]).serialize(),
+        ]
+    )
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    with httpcore2.HTTP2Connection(origin=origin, stream=stream) as conn:
+        with conn.stream("GET", "https://example.com/a") as response_a:
+            with conn.stream("GET", "https://example.com/b"):
+                pass
+            reset, window_update = stream.frames[-2:]
+            assert isinstance(reset, hyperframe.frame.RstStreamFrame)
+            assert (reset.stream_id, reset.error_code) == (3, h2.errors.ErrorCodes.CANCEL)
+            assert isinstance(window_update, hyperframe.frame.WindowUpdateFrame)
+            assert (window_update.stream_id, window_update.window_increment) == (0, 514 * 16384)
+
+            response_c = conn.request("GET", "https://example.com/c")
+            assert response_c.content == b"response c"
+            assert response_a.read() == b"response a"
+
+        assert sum(isinstance(frame, hyperframe.frame.RstStreamFrame) for frame in stream.frames) == 1
+        assert conn.is_idle()
+
+
+
+def test_http2_response_closed_while_its_data_arrives() -> None:
+    """
+    Data that was read just before its response was closed goes back to the flow-control window as well.
+    """
+    headers = [
+        hyperframe.frame.HeadersFrame(
+            stream_id=stream_id, data=hpack.Encoder().encode([(b":status", b"200")]), flags=["END_HEADERS"]
+        ).serialize()
+        for stream_id in (1, 3)
+    ]
+    settings = hyperframe.frame.SettingsFrame(
+        settings={hyperframe.frame.SettingsFrame.MAX_CONCURRENT_STREAMS: 2}
+    ).serialize()
+    data = hyperframe.frame.DataFrame(stream_id=1, data=b"x" * 16384).serialize()
+    stream = RecordingStream(
+        [
+            settings,
+            headers[0],
+            headers[1],
+            settings + data * 600,
+            hyperframe.frame.DataFrame(stream_id=3, data=b"", flags=["END_STREAM"]).serialize(),
+        ]
+    )
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    with httpcore2.HTTP2Connection(origin=origin, stream=stream) as conn:
+        with conn.stream("GET", "https://example.com/a") as response_a:
+
+            def trace(name: str, info: dict[str, Any]) -> None:
+                if name == "http2.receive_remote_settings.started":
+                    response_a.close()
+
+            conn.request("GET", "https://example.com/b", extensions={"trace": trace})
+
+    increments = [
+        frame.window_increment
+        for frame in stream.frames
+        if isinstance(frame, hyperframe.frame.WindowUpdateFrame) and frame.stream_id == 0
+    ]
+    assert increments == [2**24, 514 * 16384]
 
 
 

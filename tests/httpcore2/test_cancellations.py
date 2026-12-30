@@ -738,3 +738,69 @@ async def test_h2_cancellation_during_handshake_keeps_stream_limit() -> None:
                 await anyio.wait_all_tasks_blocked()
                 task_group.cancel_scope.cancel()
             assert sum(opened) == 1, checkpoints
+
+
+class GatedWriteStream(SlowReadStream):
+    """
+    A stream whose writes wait while the server does not read.
+    """
+
+    reading = True
+
+    async def write(self, buffer: bytes, timeout: float | None = None) -> None:
+        with anyio.move_on_after(timeout):
+            while not self.reading:
+                await anyio.sleep(0.001)
+            self.written = buffer
+            return
+        raise httpcore2.WriteTimeout
+
+
+def h2_response_headers(stream_id: int) -> bytes:
+    data = hpack.Encoder().encode([(b":status", b"200")])
+    return hyperframe.frame.HeadersFrame(stream_id=stream_id, data=data, flags=["END_HEADERS"]).serialize()
+
+
+@pytest.mark.anyio
+async def test_h2_close_response_when_server_does_not_read() -> None:
+    """
+    Closing a response tells the server, but it neither waits without a limit nor fails if that is impossible. Requests
+    that are queued on the connection then need another one.
+    """
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    settings = {hyperframe.frame.SettingsFrame.MAX_CONCURRENT_STREAMS: 1}
+    stream = GatedWriteStream([hyperframe.frame.SettingsFrame(settings=settings).serialize(), h2_response_headers(1)])
+
+    async def queued_request() -> None:
+        with pytest.raises(httpcore2.ConnectionNotAvailable):
+            await conn.request("GET", "https://example.com/")
+
+    async with httpcore2.AsyncHTTP2Connection(origin, stream) as conn:
+        conn.CANCEL_STREAM_TIMEOUT = 0.01
+        with anyio.fail_after(1):
+            async with anyio.create_task_group() as task_group:
+                async with conn.stream("GET", "https://example.com/", extensions={"timeout": {"write": None}}):
+                    task_group.start_soon(queued_request)
+                    await anyio.wait_all_tasks_blocked()
+                    stream.reading = False
+        assert conn.is_closed()
+
+
+@pytest.mark.anyio
+async def test_h2_close_response_during_a_write() -> None:
+    """
+    Closing a response does not wait for another request that is writing. That request tells the server instead.
+    """
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    stream = GatedWriteStream([hyperframe.frame.SettingsFrame().serialize(), h2_response_headers(1)])
+    async with httpcore2.AsyncHTTP2Connection(origin, stream) as conn:
+        async with anyio.create_task_group() as task_group:
+            async with conn.stream("GET", "https://example.com/"):
+                stream.reading = False
+                task_group.start_soon(conn.request, "GET", "https://example.com/")
+                await anyio.wait_all_tasks_blocked()
+            assert not conn.is_idle()
+            stream.reading = True
+            await anyio.sleep(0.1)
+            assert stream.written == hyperframe.frame.RstStreamFrame(stream_id=1, error_code=8).serialize()
+            task_group.cancel_scope.cancel()

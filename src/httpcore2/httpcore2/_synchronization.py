@@ -102,6 +102,11 @@ class AsyncLock:
         elif self._backend == "asyncio":
             self._anyio_lock.release()
 
+    def locked(self) -> bool:
+        if self._backend == "trio":
+            return self._trio_lock.locked()
+        return self._backend == "asyncio" and self._anyio_lock.locked()
+
 
 class AsyncThreadLock:
     """
@@ -282,6 +287,9 @@ class Lock:
         traceback: types.TracebackType | None = None,
     ) -> None:
         self._lock.release()
+
+    def locked(self) -> bool:
+        return self._lock.locked()
 
 
 class ThreadLock:

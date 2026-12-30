@@ -10,6 +10,7 @@ from typing import Any, Self
 
 import h2.config
 import h2.connection
+import h2.errors
 import h2.events
 import h2.exceptions
 import h2.settings
@@ -69,9 +70,24 @@ class CheckedEncoder(hpack.Encoder):
         return super().encode(list(headers), huffman)
 
 
+class H2Connection(h2.connection.H2Connection):
+    """
+    Ignores late DATA frames of a stream that was reset, as RFC 9113, section 5.1, requires.
+
+    h2 answers each of them with one more RST_STREAM. When a response is closed, hundreds of its frames can be on
+    their way, and Node.js closes the connection after about 1000 resets.
+    """
+
+    def _handle_data_on_closed_stream(self, events: Any, exc: Any, frame: Any) -> Any:
+        frames, events = super()._handle_data_on_closed_stream(events, exc, frame)
+        return [f for f in frames if f.stream_id == 0], events
+
+
 class HTTP2Connection(ConnectionInterface):
     READ_NUM_BYTES = 64 * 1024
     CONFIG = h2.config.H2Configuration(validate_inbound_headers=False)
+    # How long closing a response may take to tell the server that nobody reads the rest.
+    CANCEL_STREAM_TIMEOUT = 1.0
 
     def __init__(
         self,
@@ -82,7 +98,7 @@ class HTTP2Connection(ConnectionInterface):
         self._origin = origin
         self._network_stream = stream
         self._keepalive_expiry: float | None = keepalive_expiry
-        self._h2_state = h2.connection.H2Connection(config=self.CONFIG)
+        self._h2_state = H2Connection(config=self.CONFIG)
         self._h2_state.remote_settings = RemoteSettings(client=False)
         self._h2_state.encoder = CheckedEncoder()
         self._state = HTTPConnectionState.IDLE
@@ -434,9 +450,11 @@ class HTTP2Connection(ConnectionInterface):
                     h2.events.StreamReset,
                 ),
             ):
-                stream_events = self._events.get(event.stream_id)
-                if stream_events is not None:
-                    stream_events.append(event)
+                with self._h2_lock:
+                    if event.stream_id in self._events:
+                        self._events[event.stream_id].append(event)
+                    else:
+                        self._acknowledge_unread_data([event], event.stream_id)
 
             elif isinstance(event, h2.events.ConnectionTerminated):
                 self._connection_terminated = event
@@ -466,13 +484,51 @@ class HTTP2Connection(ConnectionInterface):
                 self._max_streams -= 1
 
     def _response_closed(self, stream_id: int) -> None:
+        with self._h2_lock:
+            events = self._events.pop(stream_id, None)
+            if events is None:
+                return
+            cancelled = self.is_available() and self._cancel_stream(stream_id, events)
+        try:
+            # If a request is writing at the moment, it sends the new frames as well. (If a thread finishes its write
+            # at this very moment, they wait for the next one.)
+            if cancelled and not self._write_lock.locked():
+                # Do not leave it to a later write: the server goes on sending until it knows, and other streams may
+                # wait for the flow-control window that this one used up.
+                try:
+                    self._flush(self.CANCEL_STREAM_TIMEOUT)
+                except Exception as exc:
+                    # The connection is not usable any more, but that is no problem of the caller. It is no timeout
+                    # of the other requests either.
+                    self._write_exception = WriteError(str(exc))
+        finally:
+            self._release_stream()
+
+    def _cancel_stream(self, stream_id: int, unread: list[Any]) -> bool:
+        """
+        Tell h2 that nobody reads the rest of a stream, and return whether there was a rest.
+
+        Without this, the stream would count against the server's stream limit, and its unread data against the
+        flow-control window of the connection, for as long as the connection lives.
+        """
+        stream = self._h2_state.streams.get(stream_id)
+        unfinished = stream is not None and stream.open
+        if unfinished:
+            self._h2_state.reset_stream(stream_id, h2.errors.ErrorCodes.CANCEL)
+        return self._acknowledge_unread_data(unread, stream_id) or unfinished
+
+    def _acknowledge_unread_data(self, events: list[Any], stream_id: int) -> bool:
+        lengths = [event.flow_controlled_length for event in events if isinstance(event, h2.events.DataReceived)]
+        for length in lengths:
+            self._h2_state.acknowledge_received_data(length, stream_id)
+        return bool(lengths)
+
+    def _release_stream(self) -> None:
         with self._state_lock:
-            if stream_id in self._events:
-                if self._max_streams_deficit > 0:
-                    self._max_streams_deficit -= 1
-                else:
-                    self._max_streams_semaphore.release()
-                del self._events[stream_id]
+            if self._max_streams_deficit > 0:
+                self._max_streams_deficit -= 1
+            else:
+                self._max_streams_semaphore.release()
 
             closing = not self._events and not self.is_available()
             if closing:
@@ -536,32 +592,38 @@ class HTTP2Connection(ConnectionInterface):
 
     def _write_outgoing_data(self, request: Request) -> None:
         timeouts = request.extensions.get("timeout", {})
-        timeout = timeouts.get("write", None)
+        self._flush(timeouts.get("write", None))
 
+    def _flush(self, timeout: float | None) -> None:
         with self._write_lock:
-            with self._h2_lock:
-                data_to_send = self._h2_state.data_to_send()
+            # Repeat for the frames of streams that are closed during the write.
+            while True:
+                if self._write_exception is not None:
+                    raise self._write_exception
 
-            if self._write_exception is not None:
-                raise self._write_exception  # pragma: no cover
+                with self._h2_lock:
+                    data_to_send = self._h2_state.data_to_send()
+                if not data_to_send:
+                    break
 
-            try:
-                self._network_stream.write(data_to_send, timeout)
-            except BaseException as exc:
-                # If we get a network error we should:
-                #
-                # 1. Save the exception and just raise it immediately on any future write.
-                #    (For example, this means that a single write timeout or disconnect will
-                #    immediately close all pending streams. Without requiring multiple
-                #    sequential timeouts.)
-                # 2. Mark the connection as errored, so that we don't accept any other
-                #    incoming requests.
-                #
-                # A cancellation counts too: nobody knows how much was sent, and `data_to_send` may hold frames of
-                # other requests, which must not go on as if the server had them.
-                self._write_exception = exc if isinstance(exc, Exception) else WriteError("Cancelled during a write")
-                self._connection_error = True
-                raise exc
+                try:
+                    self._network_stream.write(data_to_send, timeout)
+                except BaseException as exc:
+                    # If we get a network error we should:
+                    #
+                    # 1. Save the exception and just raise it immediately on any future write.
+                    #    (For example, this means that a single write timeout or disconnect will
+                    #    immediately close all pending streams. Without requiring multiple
+                    #    sequential timeouts.)
+                    # 2. Mark the connection as errored, so that we don't accept any other
+                    #    incoming requests.
+                    #
+                    # A cancellation counts too: nobody knows how much was sent, and `data_to_send` may hold frames
+                    # of other requests, which must not go on as if the server had them.
+                    error = exc if isinstance(exc, Exception) else WriteError("Cancelled during a write")
+                    self._write_exception = error
+                    self._connection_error = True
+                    raise exc
 
     # Flow control...
 
