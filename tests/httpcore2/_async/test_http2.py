@@ -900,3 +900,20 @@ async def test_http2_refused_request_headers() -> None:
 
     [headers] = [frame for frame in stream.frames if isinstance(frame, hyperframe.frame.HeadersFrame)]
     assert dict(hpack.Decoder().decode(headers.data, raw=True))[b"x-new"] == b"1"
+
+
+@pytest.mark.parametrize("announced, used", [(0, 0), (1000, 1000), (2**32 - 1, 4096)])
+@pytest.mark.anyio
+async def test_http2_header_table_size(announced: int, used: int) -> None:
+    """
+    The server may lower the size of our header table, but not raise it above the default.
+    """
+    settings = {hyperframe.frame.SettingsFrame.HEADER_TABLE_SIZE: announced}
+    stream = httpcore2.AsyncMockStream([hyperframe.frame.SettingsFrame(settings=settings).serialize(), h2_response(1)])
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    async with httpcore2.AsyncHTTP2Connection(origin=origin, stream=stream) as conn:
+        await conn.request("GET", "https://example.com/")
+        encoder = conn._h2_state.encoder
+        assert encoder.header_table_size == used
+        # The next request has to announce the change.
+        assert encoder.header_table.resized

@@ -95,6 +95,7 @@ class H2Connection(h2.connection.H2Connection):
 class AsyncHTTP2Connection(AsyncConnectionInterface):
     READ_NUM_BYTES = 64 * 1024
     CONFIG = h2.config.H2Configuration(validate_inbound_headers=False)
+    MAX_HEADER_TABLE_SIZE = 4096  # The default of HTTP/2.
     # How long closing a response may take to tell the server that nobody reads the rest.
     CANCEL_STREAM_TIMEOUT = 1.0
 
@@ -576,6 +577,12 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
                 self._connection_terminated = event
 
     async def _receive_remote_settings_change(self, event: h2.events.RemoteSettingsChanged) -> None:
+        with self._h2_lock:
+            # The server only sets an upper limit for the table of our request headers, and hpack searches the whole
+            # table for each header. Do not set a lower size again, because hpack would then not announce it.
+            if self._h2_state.encoder.header_table_size > self.MAX_HEADER_TABLE_SIZE:
+                self._h2_state.encoder.header_table_size = self.MAX_HEADER_TABLE_SIZE
+
         max_concurrent_streams = event.changed_settings.get(h2.settings.SettingCodes.MAX_CONCURRENT_STREAMS)
         remote_max_streams = (
             max_concurrent_streams.new_value
