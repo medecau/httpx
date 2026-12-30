@@ -217,6 +217,10 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
             with self._h2_lock:
                 stream_id = self._h2_state.get_next_available_stream_id()
                 self._events[stream_id] = []
+                if self._state == HTTPConnectionState.IDLE:
+                    # The last running request ended while this one waited. The pool may close an idle connection.
+                    self._state = HTTPConnectionState.ACTIVE
+                    self._expire_at = None
                 try:
                     self._queue_request_headers(request, stream_id)
                 except Exception as exc:
@@ -643,17 +647,18 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
             else:
                 await self._max_streams_semaphore.release()
 
-            closing = not self._events and not self.is_available()
-            if closing:
-                # The connection was terminated, failed, or has no stream IDs left. Close it after leaving the lock:
-                # `Task.cancel()` could stop a request that waits for the lock, and its stream permit would be lost.
-                self._state = HTTPConnectionState.CLOSED
+            with self._h2_lock:
+                closing = not self._events and not self.is_available()
+                if closing:
+                    # The connection was terminated, failed, or has no stream IDs left. Close it after leaving the lock:
+                    # `Task.cancel()` could stop a request that waits for the lock, and its stream permit would be lost.
+                    self._state = HTTPConnectionState.CLOSED
 
-            elif self._state == HTTPConnectionState.ACTIVE and not self._events:
-                self._state = HTTPConnectionState.IDLE
-                if self._keepalive_expiry is not None:
-                    now = time.monotonic()
-                    self._expire_at = now + self._keepalive_expiry
+                elif self._state == HTTPConnectionState.ACTIVE and not self._events:
+                    self._state = HTTPConnectionState.IDLE
+                    if self._keepalive_expiry is not None:
+                        now = time.monotonic()
+                        self._expire_at = now + self._keepalive_expiry
 
         if closing:
             await self.aclose()

@@ -853,6 +853,28 @@ async def test_h2_read_timeout_while_another_request_reads() -> None:
 
 
 @pytest.mark.anyio
+async def test_h2_connection_is_not_idle_after_a_request_waited_for_a_stream() -> None:
+    """
+    The pool may close an idle connection, so a connection must not count as idle while a request runs that had to wait
+    until the one before it ended.
+    """
+    settings = hyperframe.frame.SettingsFrame(settings={hyperframe.frame.SettingsFrame.MAX_CONCURRENT_STREAMS: 1})
+    buffer = [settings.serialize(), h2_response_headers(1), h2_response_headers(3)]
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    async with httpcore2.AsyncHTTP2Connection(origin, SlowReadStream(buffer), keepalive_expiry=0) as conn:
+
+        async def wait_for_stream() -> None:
+            async with conn.stream("GET", "https://example.com/"):
+                assert not conn.is_idle() and not conn.has_expired()
+
+        async with anyio.create_task_group() as task_group:
+            async with conn.stream("GET", "https://example.com/"):
+                task_group.start_soon(wait_for_stream)
+                await anyio.wait_all_tasks_blocked()
+        assert conn.is_idle()
+
+
+@pytest.mark.anyio
 async def test_h2_invalid_frame_fails_all_requests() -> None:
     """
     If the server sends an invalid frame, all requests should fail at once, not only the one that read it.
