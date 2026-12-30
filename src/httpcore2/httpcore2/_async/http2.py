@@ -296,6 +296,9 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
                 # it as a RemoteProtocolError.
                 if self._connection_terminated:  # pragma: no cover
                     raise RemoteProtocolError(self._connection_terminated)
+                # The same goes for other errors that ended the connection.
+                if self._read_exception is not None:
+                    raise self._read_exception
                 # If h2 raises a protocol error in some other state then we
                 # must somehow have made a protocol violation.
                 raise LocalProtocolError(exc)  # pragma: no cover

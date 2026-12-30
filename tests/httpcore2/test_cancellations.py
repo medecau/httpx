@@ -1211,6 +1211,26 @@ async def test_h2_trace_callback_of_a_request_waiting_for_a_stream() -> None:
 
 
 @pytest.mark.anyio
+async def test_h2_upload_after_another_request_read_invalid_data() -> None:
+    """
+    An upload should report what ended the connection, and not that h2 refuses to send more on it.
+    """
+    buffer = [hyperframe.frame.SettingsFrame().serialize(), h2_response_headers(1)]
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    async with httpcore2.AsyncHTTP2Connection(origin, PushStream(buffer)) as conn:
+
+        async def body() -> AsyncIterator[bytes]:
+            buffer.append(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00")  # DATA without a stream
+            with pytest.raises(httpcore2.RemoteProtocolError):
+                await response.aread()
+            yield b"x"
+
+        async with conn.stream("GET", "https://example.com/") as response:
+            with pytest.raises(httpcore2.RemoteProtocolError):
+                await conn.request("POST", "https://example.com/", headers={"content-length": "1"}, content=body())
+
+
+@pytest.mark.anyio
 async def test_connection_pool_replaces_unusable_connection_of_a_waiting_request() -> None:
     """
     A connection may fail while its only request waits for a stream. It must not keep its slot of the pool.
