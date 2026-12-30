@@ -833,6 +833,32 @@ def test_http2_response_closed_early() -> None:
 
 
 
+def test_http2_response_closed_before_an_informational_answer_arrives() -> None:
+    """
+    An informational answer may be on its way when a response is closed. It must not fail the other requests.
+    """
+    late = hyperframe.frame.HeadersFrame(
+        stream_id=3, data=hpack.Encoder().encode([(b":status", b"103")]), flags=["END_HEADERS"]
+    )
+    headers = [
+        hyperframe.frame.HeadersFrame(
+            stream_id=stream_id, data=hpack.Encoder().encode([(b":status", b"200")]), flags=["END_HEADERS"]
+        ).serialize()
+        for stream_id in (1, 3)
+    ]
+    data = hyperframe.frame.DataFrame(stream_id=1, data=b"OK", flags=["END_STREAM"])
+    stream = httpcore2.MockStream(
+        [hyperframe.frame.SettingsFrame().serialize(), *headers, late.serialize(), data.serialize()]
+    )
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    with httpcore2.HTTP2Connection(origin=origin, stream=stream) as conn:
+        with conn.stream("GET", "https://example.com/") as response:
+            with conn.stream("GET", "https://example.com/"):
+                pass
+            assert response.read() == b"OK"
+
+
+
 def test_http2_upload_ends_when_the_server_answers_and_closes_the_connection() -> None:
     """
     After a GOAWAY frame, no more data can be sent. If the server has sent a complete answer before, it should not get

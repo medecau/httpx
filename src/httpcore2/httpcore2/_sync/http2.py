@@ -113,6 +113,16 @@ class H2Connection(h2.connection.H2Connection):
         frames, events = super()._handle_data_on_closed_stream(events, exc, frame)
         return [f for f in frames if f.stream_id == 0], events
 
+    def _receive_headers_frame(self, frame: Any) -> Any:
+        """
+        Ignore late informational answers of a stream that was reset, as RFC 9113, section 5.1, requires.
+
+        h2 does so only once it has forgotten the stream, which happens when it counts the open ones. Before that, it
+        takes them for an error of the connection.
+        """
+        self._open_streams(1)
+        return super()._receive_headers_frame(frame)
+
     def _prepare_for_sending(self, frames: Any) -> None:
         """
         Serialize the frames before touching the buffer.
