@@ -645,3 +645,49 @@ async def test_http2_illegal_response_header(header: tuple[bytes, bytes]) -> Non
             await conn.request("GET", "https://example.com/")
         response = await conn.request("GET", "https://example.com/")
         assert response.headers == [(b"X-Upper", b"caf\xe9")]
+
+
+class RecordingStream(httpcore2.AsyncMockStream):
+    """
+    A mock stream that keeps the frames that the client sends.
+    """
+
+    def __init__(self, buffer: list[bytes]) -> None:
+        super().__init__(buffer)
+        self.frames: list[hyperframe.frame.Frame] = []
+
+    async def write(self, buffer: bytes, timeout: float | None = None) -> None:
+        data = memoryview(buffer.removeprefix(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"))
+        while data:
+            frame, length = hyperframe.frame.Frame.parse_frame_header(data[:9])
+            frame.parse_body(data[9 : 9 + length])
+            self.frames.append(frame)
+            data = data[9 + length :]
+
+
+@pytest.mark.anyio
+async def test_http2_refused_request_headers() -> None:
+    """
+    A request that h2 refuses must not change the state that the connection shares with the server.
+    """
+    stream = RecordingStream(
+        [
+            hyperframe.frame.SettingsFrame().serialize(),
+            hyperframe.frame.HeadersFrame(
+                stream_id=3,
+                data=hpack.Encoder().encode([(b":status", b"200")]),
+                flags=["END_HEADERS", "END_STREAM"],
+            ).serialize(),
+        ]
+    )
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    async with httpcore2.AsyncHTTP2Connection(origin=origin, stream=stream) as conn:
+        with pytest.raises(httpcore2.LocalProtocolError):
+            await conn.request("GET", "https://example.com/", headers={"x-new": "1", "te": "gzip"})
+        assert conn._h2_state.open_outbound_streams == 0
+
+        response = await conn.request("GET", "https://example.com/", headers={"x-new": "1"})
+        assert response.status == 200
+
+    [headers] = [frame for frame in stream.frames if isinstance(frame, hyperframe.frame.HeadersFrame)]
+    assert dict(hpack.Decoder().decode(headers.data, raw=True))[b"x-new"] == b"1"

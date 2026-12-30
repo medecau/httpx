@@ -6,13 +6,14 @@ import re
 import time
 import types
 from collections.abc import AsyncGenerator, AsyncIterable
-from typing import Self
+from typing import Any, Self
 
 import h2.config
 import h2.connection
 import h2.events
 import h2.exceptions
 import h2.settings
+import hpack
 
 from .._backends.base import AsyncNetworkStream
 from .._exceptions import ConnectionNotAvailable, LocalProtocolError, RemoteProtocolError
@@ -56,6 +57,18 @@ class RemoteSettings(h2.settings.Settings):
             super().__setitem__(key, value)
 
 
+class CheckedEncoder(hpack.Encoder):
+    """
+    Lets h2 check all headers of a request before the first one changes the compression table.
+
+    h2 checks each header just before it is encoded. If it refuses one, the headers before it would stay in the
+    table, and the server, which never hears of them, would read the headers of later requests wrongly.
+    """
+
+    def encode(self, headers: Any, huffman: bool = True) -> bytes:
+        return super().encode(list(headers), huffman)
+
+
 class AsyncHTTP2Connection(AsyncConnectionInterface):
     READ_NUM_BYTES = 64 * 1024
     CONFIG = h2.config.H2Configuration(validate_inbound_headers=False)
@@ -71,6 +84,7 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
         self._keepalive_expiry: float | None = keepalive_expiry
         self._h2_state = h2.connection.H2Connection(config=self.CONFIG)
         self._h2_state.remote_settings = RemoteSettings(client=False)
+        self._h2_state.encoder = CheckedEncoder()
         self._state = HTTPConnectionState.IDLE
         self._expire_at: float | None = None
         self._request_count = 0
@@ -272,7 +286,12 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
             )
         ]
 
-        self._h2_state.send_headers(stream_id, headers, end_stream=end_stream)
+        try:
+            self._h2_state.send_headers(stream_id, headers, end_stream=end_stream)
+        except Exception:
+            # h2 opens the stream before it checks the headers. The server never sees it, so nothing would close it.
+            self._h2_state.streams.pop(stream_id, None)
+            raise
         self._h2_state.increment_flow_control_window(2**24, stream_id=stream_id)
 
     async def _send_request_body(self, request: Request, stream_id: int) -> None:
