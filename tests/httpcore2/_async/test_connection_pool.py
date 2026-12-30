@@ -939,6 +939,8 @@ class FailingBackend(httpcore2.AsyncMockBackend):
     The first `failures` attempts to connect fail, after the connect timeout or after `delay`.
     """
 
+    error: type[Exception] = httpcore2.ConnectTimeout
+
     def __init__(self, buffer: list[bytes], failures: int, delay: float | None = None) -> None:
         super().__init__(buffer, http2=True)
         self.failures = failures
@@ -957,7 +959,7 @@ class FailingBackend(httpcore2.AsyncMockBackend):
         self.timeouts.append(timeout)
         if len(self.timeouts) <= self.failures:
             await concurrency.sleep(timeout if self.delay is None else self.delay)
-            raise httpcore2.ConnectTimeout()
+            raise self.error()
         return await super().connect_tcp(host, port)
 
 
@@ -980,6 +982,28 @@ async def test_connect_timeouts_of_waiting_requests_do_not_add_up(proxy: httpcor
 
     # The attempts run one after another, so this is how long the last request took. It would be 0.6 if they added up.
     assert sum(network_backend.timeouts) < 0.45
+
+
+@pytest.mark.parametrize("proxy", [None, httpcore2.Proxy("socks5://localhost:8080/")])
+@pytest.mark.trio
+async def test_waiting_requests_get_the_connect_error(proxy: httpcore2.Proxy | None) -> None:
+    """
+    An attempt with retries may take longer than the connect timeout of the requests that wait for it. They should
+    still learn why it failed.
+    """
+    network_backend = FailingBackend([], failures=1, delay=0.2)
+    network_backend.error = httpcore2.ConnectError
+
+    async def fetch(pool: httpcore2.AsyncConnectionPool) -> None:
+        with pytest.raises(httpcore2.ConnectError):
+            await pool.request("GET", "https://example.com/", extensions={"timeout": {"connect": 0.1}})
+
+    async with httpcore2.AsyncConnectionPool(http2=True, proxy=proxy, network_backend=network_backend) as pool:
+        async with concurrency.open_nursery() as nursery:
+            nursery.start_soon(fetch, pool)
+            nursery.start_soon(fetch, pool)
+
+    assert len(network_backend.timeouts) == 1
 
 
 @pytest.mark.trio

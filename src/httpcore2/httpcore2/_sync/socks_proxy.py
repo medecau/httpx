@@ -217,6 +217,7 @@ class Socks5Connection(ConnectionInterface):
         self._connect_lock = Lock()
         self._connection: ConnectionInterface | None = None
         self._connect_failed = False
+        self._connect_error: ConnectError | ConnectTimeout = ConnectTimeout()
 
     def handle_request(self, request: Request) -> Response:
         timeouts = request.extensions.get("timeout", {})
@@ -230,7 +231,7 @@ class Socks5Connection(ConnectionInterface):
                     # This request waited while the attempt of another one failed, which counts towards its timeout.
                     timeout -= time.monotonic() - started
                     if timeout <= 0:
-                        raise ConnectTimeout()
+                        raise self._connect_error
                 try:
                     # Connect to the proxy
                     stream = self._connect_to_proxy(request, timeout)
@@ -309,8 +310,9 @@ class Socks5Connection(ConnectionInterface):
                     stream = self._network_backend.connect_tcp(**kwargs)
                     trace.return_value = stream
                 return stream
-            except (ConnectError, ConnectTimeout):
+            except (ConnectError, ConnectTimeout) as exc:
                 if retries_left <= 0:
+                    self._connect_error = exc
                     raise
                 retries_left -= 1
                 delay = next(delays)

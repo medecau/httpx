@@ -64,6 +64,7 @@ class HTTPConnection(ConnectionInterface):
         self._network_backend: NetworkBackend = SyncBackend() if network_backend is None else network_backend
         self._connection: ConnectionInterface | None = None
         self._connect_failed: bool = False
+        self._connect_error: ConnectError | ConnectTimeout = ConnectTimeout()
         self._request_lock = Lock()
         self._socket_options = socket_options
 
@@ -107,7 +108,7 @@ class HTTPConnection(ConnectionInterface):
             # This request waited while the attempt of another one failed, which counts towards its timeout.
             timeout -= time.monotonic() - started
             if timeout <= 0:
-                raise ConnectTimeout()
+                raise self._connect_error
 
         retries_left = self._retries
         delays = exponential_backoff(factor=RETRIES_BACKOFF_FACTOR)
@@ -149,8 +150,9 @@ class HTTPConnection(ConnectionInterface):
                         stream = stream.start_tls(**kwargs)
                         trace.return_value = stream
                 return stream
-            except (ConnectError, ConnectTimeout):
+            except (ConnectError, ConnectTimeout) as exc:
                 if retries_left <= 0:
+                    self._connect_error = exc
                     raise
                 retries_left -= 1
                 delay = next(delays)
