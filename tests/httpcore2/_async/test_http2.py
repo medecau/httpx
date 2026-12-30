@@ -604,3 +604,44 @@ async def test_http2_remote_max_streams_decrease_below_in_flight(limits: list[in
         assert response_c.status == 200
         assert response_c.content == b"response c"
         assert conn.is_idle()
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        (b"x", b"a\r\nb: c"),
+        (b"x", b"a\0"),
+        (b"x", b"a\x0bb"),
+        (b"bad name", b"a"),
+        (b"", b"a"),
+        (b":status", b"+200"),
+        (b":status", b""),
+    ],
+)
+@pytest.mark.anyio
+async def test_http2_illegal_response_header(header: tuple[bytes, bytes]) -> None:
+    """
+    A response that h11 would refuse over HTTP/1.1 fails, but the connection survives.
+    """
+    encoder = hpack.Encoder()
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    stream = httpcore2.AsyncMockStream(
+        [
+            hyperframe.frame.SettingsFrame().serialize(),
+            hyperframe.frame.HeadersFrame(
+                stream_id=1,
+                data=encoder.encode([(b":status", b"200"), header]),
+                flags=["END_HEADERS", "END_STREAM"],
+            ).serialize(),
+            hyperframe.frame.HeadersFrame(
+                stream_id=3,
+                data=encoder.encode([(b":status", b"200"), (b"X-Upper", b" caf\xe9\t")]),
+                flags=["END_HEADERS", "END_STREAM"],
+            ).serialize(),
+        ]
+    )
+    async with httpcore2.AsyncHTTP2Connection(origin=origin, stream=stream) as conn:
+        with pytest.raises(httpcore2.RemoteProtocolError, match="Illegal"):
+            await conn.request("GET", "https://example.com/")
+        response = await conn.request("GET", "https://example.com/")
+        assert response.headers == [(b"X-Upper", b"caf\xe9")]

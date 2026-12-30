@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import enum
 import logging
+import re
 import time
 import types
 from collections.abc import AsyncGenerator, AsyncIterable
@@ -22,6 +23,11 @@ from .._utils import safe_async_iterate
 from .interfaces import AsyncConnectionInterface
 
 logger = logging.getLogger("httpcore2.http2")
+
+# What h11 accepts in a response over HTTP/1.1.
+STATUS_REGEX = re.compile(rb"[2-9][0-9]{2}")
+HEADER_NAME_REGEX = re.compile(rb"[-!#$%&'*+.^_`|~0-9A-Za-z]+")
+ILLEGAL_HEADER_VALUE_REGEX = re.compile(rb"[\0\r\n\v\f]")
 
 
 def has_body_headers(request: Request) -> bool:
@@ -302,16 +308,21 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
             if isinstance(event, h2.events.ResponseReceived):
                 break
 
-        status_code = 200
+        status = b""
         headers: list[tuple[bytes, bytes]] = []
         assert event.headers is not None
+        # `CONFIG` turns off the checks of h2, because a header that h2 refuses ends the whole connection.
         for k, v in event.headers:
             if k == b":status":
-                status_code = int(v.decode("ascii", errors="ignore"))
+                status = v
             elif not k.startswith(b":"):
-                headers.append((k, v))
+                if not HEADER_NAME_REGEX.fullmatch(k) or ILLEGAL_HEADER_VALUE_REGEX.search(v):
+                    raise RemoteProtocolError(f"Illegal header in response: {k!r}")
+                headers.append((k, v.strip(b" \t")))
+        if not STATUS_REGEX.fullmatch(status):
+            raise RemoteProtocolError(f"Illegal status in response: {status!r}")
 
-        return (status_code, headers)
+        return (int(status), headers)
 
     async def _receive_response_body(self, request: Request, stream_id: int) -> AsyncGenerator[bytes]:
         """
