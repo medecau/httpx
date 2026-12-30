@@ -156,9 +156,9 @@ class HTTP2Connection(ConnectionInterface):
         ] = {}
 
         # One request at a time reads from the network, for all of them. The others wait for an event of their own,
-        # which is stored with the ID of the stream whose events they need, if any. `_h2_lock` guards all three.
+        # which is stored with the condition that they wait for. `_h2_lock` guards all three.
         self._reading = False
-        self._waiting: dict[Event, int | None] = {}
+        self._waiting: dict[Event, Callable[[], bool]] = {}
         self._read_count = 0
 
         # Connection terminated events are stored as state since
@@ -530,66 +530,78 @@ class HTTP2Connection(ConnectionInterface):
         read_count = -1
         deadline = math.inf
         last_chance = False
-        while True:
-            with self._h2_lock:
-                if ready():
-                    return
-                turn = Event() if self._reading else None
-                if turn is None:
-                    self._reading = True
-                else:
-                    self._waiting[turn] = stream_id
-                if self._read_count != read_count:
-                    # Data for any request starts the time again.
-                    read_count = self._read_count
-                    last_chance = False
-                    deadline = math.inf if read_timeout is None else time.monotonic() + read_timeout
-            timeout = time_left(deadline if permit_deadline is None else min(deadline, permit_deadline))
-
-            if turn is None:
-                try:
-                    self._receive_events(request, timeout, stream_id, has_stream=permit_deadline is None)
-                finally:
-                    with self._h2_lock:
-                        self._reading = False
-                        self._wake_waiting()
-                self._write_outgoing_data(request)
-                continue
-
-            try:
-                turn.wait(timeout)
-            except BaseException as exc:
+        reads = False  # Whether this request is the one that reads.
+        try:
+            while True:
                 with self._h2_lock:
-                    if turn in self._waiting:
-                        del self._waiting[turn]
-                    elif not self._reading:
-                        # This request was woken to read next, so another one has to do it.
+                    if ready():
+                        return
+                    if reads:
                         self._wake_waiting()
-                if not isinstance(exc, PoolTimeout):
-                    raise
-                if self._read_count == read_count:
-                    if permit_deadline is not None:
+                    elif self._reading:
+                        turn = Event()
+                        self._waiting[turn] = ready
+                    else:
+                        reads = self._reading = True
+                    if self._read_count != read_count:
+                        # Data for any request starts the time again.
+                        read_count = self._read_count
+                        last_chance = False
+                        deadline = math.inf if read_timeout is None else time.monotonic() + read_timeout
+                timeout = time_left(deadline if permit_deadline is None else min(deadline, permit_deadline))
+
+                if reads:
+                    self._receive_events(request, timeout, stream_id, has_stream=permit_deadline is None)
+                    with self._h2_lock:
+                        if not self._h2_state._data_to_send:
+                            continue
+                        # Writing may take long, so let another request read in the meantime.
+                        self._reading = reads = False
+                        self._wake_waiting()
+                    self._write_outgoing_data(request)
+                    continue
+
+                try:
+                    turn.wait(timeout)
+                except BaseException as exc:
+                    with self._h2_lock:
+                        if turn in self._waiting:
+                            del self._waiting[turn]
+                        elif not self._reading:
+                            # This request was woken to read next, so another one has to do it.
+                            self._wake_waiting()
+                    if not isinstance(exc, PoolTimeout):
                         raise
-                    if not last_chance:
-                        # If the whole program was paused, the data may be there, but the request that reads had no time
-                        # to receive it yet.
-                        last_chance = True
-                        deadline = time.monotonic() + self.LAST_CHANCE
-                        continue
-                    # The request that reads may have more time, but no new ones should join it on this connection.
-                    self._connection_error = True
-                    raise ReadTimeout("The server sent nothing on a shared connection") from None
+                    if self._read_count == read_count:
+                        if permit_deadline is not None:
+                            raise
+                        if not last_chance:
+                            # If the whole program was paused, the data may be there, but the request that reads had no
+                            # time to receive it yet.
+                            last_chance = True
+                            deadline = time.monotonic() + self.LAST_CHANCE
+                            continue
+                        # The request that reads may have more time, but no new ones should join it on this connection.
+                        self._connection_error = True
+                        raise ReadTimeout("The server sent nothing on a shared connection") from None
+        finally:
+            if reads:
+                with self._h2_lock:
+                    self._reading = False
+                    self._wake_waiting()
 
     def _wake_waiting(self) -> None:
         """
-        Wake the requests that have received something, and one more, which reads next if nobody else does.
+        Wake the requests that have received what they wait for, and one more, which reads next if nobody else does.
         """
-        reader_found = False
-        for turn, stream_id in list(self._waiting.items()):
-            # A request without a stream ID waits for something else than events, and has to look for itself.
-            has_received = stream_id is None or self._events.get(stream_id) != []
-            if has_received or not reader_found:
-                reader_found = reader_found or not has_received
+        reader_found = self._reading
+        for turn, ready in list(self._waiting.items()):
+            try:
+                can_go_on = ready()
+            except h2.exceptions.ProtocolError:
+                can_go_on = True  # The server reset its stream. The request has to find out itself.
+            if can_go_on or not reader_found:
+                reader_found = reader_found or not can_go_on
                 del self._waiting[turn]
                 turn.set()
 
@@ -668,8 +680,7 @@ class HTTP2Connection(ConnectionInterface):
             events = self._events.pop(stream_id, None)
             if events is None:
                 return
-            if stream_id in self._waiting.values():
-                self._wake_waiting()
+            self._wake_waiting()
             cancelled = self._is_alive() and self._cancel_stream(stream_id, events)
         try:
             # If a request is writing at the moment, it sends the new frames as well. (If a thread finishes its write

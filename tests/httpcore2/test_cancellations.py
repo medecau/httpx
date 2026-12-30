@@ -1,5 +1,4 @@
 import asyncio
-import contextlib
 from collections.abc import AsyncIterator, Iterable
 from functools import partial
 from typing import Any
@@ -15,7 +14,9 @@ import pytest
 from trio.testing import MockClock
 
 import httpcore2
+from httpcore2._async import http2
 from httpcore2._async.connection_pool import AsyncPoolRequest
+from httpcore2._synchronization import AsyncEvent
 
 
 @pytest.fixture(params=["asyncio", "trio"])
@@ -834,18 +835,13 @@ async def test_h2_read_timeout_while_another_request_reads() -> None:
             raise httpcore2.ReadTimeout()  # pragma: no cover
 
     async with httpcore2.AsyncHTTP2Connection(origin, Stream(buffer)) as conn:
-
-        async def wait_for_answer() -> None:
-            # On trio, it may happen that the last request reads for all of them when the data ends.
-            with contextlib.suppress(httpcore2.ReadTimeout):
-                await conn.request("GET", "https://example.com/")
-
         with anyio.fail_after(5):
             async with anyio.create_task_group() as task_group:
                 for _ in range(2):
-                    task_group.start_soon(wait_for_answer)
+                    task_group.start_soon(conn.request, "GET", "https://example.com/")
                 await anyio.sleep(0.04)
-                buffer.extend([hyperframe.frame.PingFrame(opaque_data=b"12345678").serialize()] * 4)
+                # Frames that need no answer. The request that reads now would let another one read before it writes.
+                buffer.extend([hyperframe.frame.WindowUpdateFrame(stream_id=0, window_increment=1).serialize()] * 4)
                 with pytest.raises(httpcore2.ReadTimeout):
                     await conn.request("GET", "https://example.com/", extensions={"timeout": {"read": 0.05}})
                 assert buffer == []
@@ -1281,3 +1277,65 @@ async def test_connection_pool_keeps_idle_connection_of_a_starting_request() -> 
         assert pool._assign_requests_to_connections() == []
         assert pool.connections == connections
         assert [request.is_queued() for request in pool._requests] == [False, True]
+
+
+@pytest.mark.anyio
+async def test_h2_reads_do_not_wake_requests_that_cannot_go_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Uploads that wait for the flow-control window should not wake up each time that another request reads.
+    """
+    waits = 0
+
+    class CountedEvent(AsyncEvent):
+        async def wait(self, timeout: float | None = None) -> None:
+            nonlocal waits
+            waits += 1
+            await super().wait(timeout)
+
+    monkeypatch.setattr(http2, "AsyncEvent", CountedEvent)
+    settings = hyperframe.frame.SettingsFrame(settings={hyperframe.frame.SettingsFrame.INITIAL_WINDOW_SIZE: 0})
+    buffer = [settings.serialize(), h2_response_headers(1)]
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    async with httpcore2.AsyncHTTP2Connection(origin, PushStream(buffer)) as conn:
+        async with conn.stream("GET", "https://example.com/") as response:
+            async with anyio.create_task_group() as task_group:
+                for _ in range(10):
+                    task_group.start_soon(partial(conn.request, "POST", "https://example.com/", content=b"x"))
+                await anyio.wait_all_tasks_blocked()
+                buffer += [hyperframe.frame.DataFrame(stream_id=1, data=b"x" * 2000).serialize()] * 50
+                buffer.append(hyperframe.frame.DataFrame(stream_id=1, data=b"", flags=["END_STREAM"]).serialize())
+                assert len(await response.aread()) == 100_000
+                task_group.cancel_scope.cancel()
+    # Without the uploads, this is 0. If each of the 50 reads woke all uploads, it would be almost 500.
+    assert waits < 50
+
+
+@pytest.mark.anyio
+async def test_h2_reset_of_an_upload_that_waits() -> None:
+    """
+    An upload whose stream the server has closed must not disturb the request that reads for both.
+    """
+    settings = hyperframe.frame.SettingsFrame(settings={hyperframe.frame.SettingsFrame.INITIAL_WINDOW_SIZE: 0})
+    end = [hyperframe.frame.DataFrame(stream_id=i, data=b"", flags=["END_STREAM"]).serialize() for i in (1, 5)]
+    buffer = [settings.serialize(), h2_response_headers(1)]
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+
+    async def upload() -> None:
+        with pytest.raises(httpcore2.ProtocolError):
+            await conn.request("POST", "https://example.com/", content=b"x")
+
+    async with httpcore2.AsyncHTTP2Connection(origin, PushStream(buffer)) as conn:
+        async with conn.stream("GET", "https://example.com/") as response:
+            async with anyio.create_task_group() as task_group:
+                task_group.start_soon(response.aread)
+                await anyio.wait_all_tasks_blocked()
+                task_group.start_soon(upload)
+                await anyio.wait_all_tasks_blocked()
+                buffer.append(hyperframe.frame.RstStreamFrame(stream_id=3).serialize())
+                await anyio.sleep(0.1)
+                buffer.append(h2_response_headers(5) + end[1])
+                # h2 forgets closed streams when a new one starts.
+                assert (await conn.request("GET", "https://example.com/")).status == 200
+                buffer.append(end[0])
+        assert response.content == b""
+        assert conn.is_idle()
