@@ -15,6 +15,7 @@ import h2.errors
 import h2.events
 import h2.exceptions
 import h2.settings
+import h11
 import hpack
 
 from .._backends.base import AsyncNetworkStream
@@ -26,6 +27,7 @@ from .._exceptions import (
     RemoteProtocolError,
     TimeoutException,
     WriteError,
+    map_exceptions,
 )
 from .._models import Origin, Request, Response
 from .._synchronization import AsyncEvent, AsyncLock, AsyncSemaphore, AsyncShieldCancellation, AsyncThreadLock
@@ -338,28 +340,25 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
         """
         end_stream = not has_body_headers(request)
 
+        # h2 does not check most of what a request contains, so apply the rules for HTTP/1.1. Only the whitespace
+        # around a value, which h11 refuses, may stay in the request, because HTTP/2 always removes it.
+        with map_exceptions({h11.LocalProtocolError: LocalProtocolError}):
+            request_headers = h11.Request(
+                method=request.method,
+                target=request.url.target,
+                headers=[(k, v.strip(b" \t")) for k, v in request.headers],
+            ).headers
+
         # In HTTP/2 the ':authority' pseudo-header is used instead of 'Host'.
         # In order to gracefully handle HTTP/1.1 and HTTP/2 we always require
         # HTTP/1.1 style headers, and map them appropriately if we end up on
         # an HTTP/2 connection.
-        authority = next((v for k, v in request.headers if k.lower() == b"host"), None)
-        if authority is None:
-            raise LocalProtocolError("Missing mandatory Host: header")
-
         headers = [
             (b":method", request.method),
-            (b":authority", authority),
+            (b":authority", dict(request_headers)[b"host"]),
             (b":scheme", request.url.scheme),
             (b":path", request.url.target),
-        ] + [
-            (k.lower(), v)
-            for k, v in request.headers
-            if k.lower()
-            not in (
-                b"host",
-                b"transfer-encoding",
-            )
-        ]
+        ] + [(k, v) for k, v in request_headers if k not in (b"host", b"transfer-encoding")]
 
         try:
             self._h2_state.send_headers(stream_id, headers, end_stream=end_stream)
@@ -373,15 +372,24 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
         """
         Iterate over the request body sending it to a given stream ID.
         """
-        if not has_body_headers(request):
-            return
+        has_body = has_body_headers(request)
+        lengths = [v for k, v in request.headers if k.lower() == b"content-length"]
+        # h11 has checked the value. It may be a list of equal numbers.
+        remaining = int(lengths[0].split(b",")[0]) if lengths else math.inf if has_body else 0
 
         assert isinstance(request.stream, AsyncIterable)
         async with safe_async_iterate(request.stream) as iterator:
             async for chunk in iterator:
+                remaining -= len(chunk)
+                if remaining < 0:
+                    raise LocalProtocolError("Too much data for declared Content-Length")
                 await self._send_stream_data(request, stream_id, chunk)
 
-        await self._send_end_stream(request, stream_id)
+        if 0 < remaining < math.inf:
+            raise LocalProtocolError("Too little data for declared Content-Length")
+
+        if has_body:
+            await self._send_end_stream(request, stream_id)
 
     async def _send_stream_data(self, request: Request, stream_id: int, data: bytes) -> None:
         """

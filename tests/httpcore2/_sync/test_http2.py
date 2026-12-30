@@ -128,7 +128,7 @@ def test_http2_connection_post_request() -> None:
         response = conn.request(
             "POST",
             "https://example.com/",
-            headers={b"content-length": b"17"},
+            headers={b"content-length": b"18"},
             content=b'{"data": "upload"}',
         )
         assert response.status == 200
@@ -917,3 +917,50 @@ def test_http2_header_table_size(announced: int, used: int) -> None:
         assert encoder.header_table_size == used
         # The next request has to announce the change.
         assert encoder.header_table.resized
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        (b"x", b"a\r\nb: c"),
+        (b"bad name", b"a"),
+        (b"content-length", b"abc"),
+        (b"content-length", b"3"),
+        (b"content-length", b"5"),
+        (b"x", b"a body without a length header"),
+    ],
+)
+
+def test_http2_invalid_request(header: tuple[bytes, bytes]) -> None:
+    """
+    The rules for HTTP/1.1 requests also apply to HTTP/2 requests.
+    """
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    stream = httpcore2.MockStream([hyperframe.frame.SettingsFrame().serialize()])
+    with httpcore2.HTTP2Connection(origin=origin, stream=stream) as conn:
+        headers = [(b"host", b"example.com"), header]
+        request = httpcore2.Request("POST", "https://example.com/", headers=headers, content=b"1234")
+        with pytest.raises(httpcore2.LocalProtocolError):
+            conn.handle_request(request)
+
+
+
+def test_http2_request_header_format() -> None:
+    """
+    HTTP/2 does not need the whitespace around a value, or more than one length. The method may be any token.
+    """
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    stream = RecordingStream([hyperframe.frame.SettingsFrame().serialize(), h2_response(1)])
+    with httpcore2.HTTP2Connection(origin=origin, stream=stream) as conn:
+        headers = [("X-Name", " value\t"), ("Content-Length", "4, 4")]
+        response = conn.request("PURGE", "https://example.com/", headers=headers, content=b"1234")
+        assert response.status == 200
+    sent = next(frame for frame in stream.frames if isinstance(frame, hyperframe.frame.HeadersFrame))
+    assert hpack.Decoder().decode(sent.data, raw=True) == [
+        (b":method", b"PURGE"),
+        (b":authority", b"example.com"),
+        (b":scheme", b"https"),
+        (b":path", b"/"),
+        (b"x-name", b"value"),
+        (b"content-length", b"4"),
+    ]
