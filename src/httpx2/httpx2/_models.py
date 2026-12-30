@@ -568,7 +568,7 @@ class Request:
         for name, value in state.items():
             setattr(self, name, value)
         self.extensions = {}
-        self.stream = UnattachedStream()
+        self.stream = ByteStream(self._content) if hasattr(self, "_content") else UnattachedStream()
 
 
 class Response:

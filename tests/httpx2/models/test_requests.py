@@ -191,7 +191,8 @@ def test_request_picklable() -> None:
     assert pickle_request.url.path == "/"
     assert pickle_request.headers["Content-Type"] == "application/json"
     assert pickle_request.content == b'{"test":123}'
-    assert pickle_request.stream is not None
+    assert isinstance(pickle_request.stream, httpx2.SyncByteStream)
+    assert b"".join(pickle_request.stream) == b'{"test":123}'  # It can be sent.
     assert request.headers == {
         "Host": "example.org",
         "Content-Type": "application/json",
