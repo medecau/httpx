@@ -243,6 +243,8 @@ class HTTP2Connection(ConnectionInterface):
                     self._queue_request_headers(request, stream_id)
                 except Exception as exc:
                     headers_exc = exc
+                    # Until this request is cleaned up, no other one may get the same ID.
+                    self._h2_state.highest_outbound_stream_id = stream_id
         except h2.exceptions.NoAvailableStreamIDError:  # pragma: no cover
             self._used_all_stream_ids = True
             self._request_count -= 1

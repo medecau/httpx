@@ -1093,6 +1093,37 @@ async def test_h2_response_closed_while_another_task_reads_it(reads_for_all: boo
 
 
 @pytest.mark.anyio
+async def test_h2_refused_request_does_not_share_its_stream_id() -> None:
+    """
+    A refused request may not be cleaned up yet when the next one starts, for example because its trace callback waits.
+    """
+    end = [hyperframe.frame.DataFrame(stream_id=i, data=b"", flags=["END_STREAM"]).serialize() for i in (1, 5)]
+    settings = hyperframe.frame.SettingsFrame().serialize()
+    buffer = [settings, h2_response_headers(1) + end[0], h2_response_headers(5) + end[1]]
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    go_on = anyio.Event()
+
+    async def trace(name: str, info: dict[str, Any]) -> None:
+        await go_on.wait()
+
+    async def refused() -> None:
+        with pytest.raises(httpcore2.LocalProtocolError):
+            await conn.request("GET", "https://example.com/", headers={"x": "a\nb"}, extensions={"trace": trace})
+
+    async with httpcore2.AsyncHTTP2Connection(origin, PushStream(buffer)) as conn:
+        assert (await conn.request("GET", "https://example.com/")).status == 200
+        async with anyio.create_task_group() as task_group:
+            task_group.start_soon(refused)
+            await anyio.wait_all_tasks_blocked()
+            async with conn.stream("GET", "https://example.com/", extensions={"timeout": {"read": 5}}) as response:
+                go_on.set()
+                await anyio.wait_all_tasks_blocked()
+                await response.aread()
+        assert response.status == 200
+        assert conn.is_idle()
+
+
+@pytest.mark.anyio
 async def test_connection_pool_keeps_idle_connection_of_a_starting_request() -> None:
     """
     An HTTP/2 connection is still idle when a request has just been assigned to it. The pool must not close it to make
