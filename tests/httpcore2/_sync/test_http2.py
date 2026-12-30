@@ -928,8 +928,12 @@ def test_http2_header_table_size(announced: list[int], used: list[int]) -> None:
     expected = decoder.decode(first.data)
     decoder.max_allowed_table_size = announced[-1]
     assert decoder.decode(second.data) == expected
-    updates = b"".join(bytes([0x20 | size]) if size < 31 else b"" for size in used)
-    assert second.data.startswith(updates)
+    updates, data = [], second.data
+    while data[0] & 0xE0 == 0x20:  # An announcement of a new size.
+        size, length = hpack.hpack.decode_integer(data, 5)
+        updates.append(size)
+        data = data[length:]
+    assert updates == used
 
 
 
