@@ -28,6 +28,7 @@ from .._exceptions import (
     RemoteProtocolError,
     TimeoutException,
     WriteError,
+    WriteTimeout,
     map_exceptions,
 )
 from .._models import Origin, Request, Response
@@ -172,6 +173,8 @@ class HTTP2Connection(ConnectionInterface):
         self._waiting: dict[Event, Callable[[], bool]] = {}
         self._read_count = 0
         self._last_read = 0.0
+        # How often the server has allowed more data to be sent.
+        self._window_updates = 0
 
         # Connection terminated events are stored as state since
         # we need to handle them for all streams.
@@ -526,6 +529,7 @@ class HTTP2Connection(ConnectionInterface):
         ready: Callable[[], bool],
         stream_id: int | None = None,
         permit_deadline: float | None = None,
+        sending: bool = False,
     ) -> None:
         """
         Wait until data from the network makes `ready()` true.
@@ -535,12 +539,16 @@ class HTTP2Connection(ConnectionInterface):
 
         A request that still waits for a stream passes a deadline. It gets a `PoolTimeout`, which does not affect the
         requests that have one.
+
+        With `sending`, the request waits until it may send more data. It has the write timeout, which only a permission
+        for any stream starts again, and it gets a `PoolTimeout` too.
         """
-        read_timeout = request.extensions.get("timeout", {}).get("read")
-        read_count = -1
+        limit = request.extensions.get("timeout", {}).get("write" if sending else "read")
+        seen = -1
         deadline = math.inf
         last_chance = False
         reads = False  # Whether this request is the one that reads.
+        has_read = False
         try:
             while True:
                 with self._h2_lock:
@@ -554,19 +562,28 @@ class HTTP2Connection(ConnectionInterface):
                     else:
                         reads = self._reading = True
                         self._reading_stream_id = stream_id
-                    if self._read_count != read_count:
+                    current = self._window_updates if sending else self._read_count
+                    if current != seen:
                         # Data for any request starts the time again.
-                        started = time.monotonic() if read_count == -1 else self._last_read
-                        read_count = self._read_count
+                        started = time.monotonic() if seen == -1 else self._last_read
+                        seen = current
                         last_chance = False
-                        deadline = math.inf if read_timeout is None else started + read_timeout
-                    if reads and read_timeout is not None:
+                        deadline = math.inf if limit is None else started + limit
+                    if reads and limit is not None and not last_chance:
                         # The program may have been busy since the last data, so look at least once for new data.
-                        deadline = max(deadline, time.monotonic() + min(read_timeout, self.LAST_CHANCE))
+                        earliest = time.monotonic() + min(limit, self.LAST_CHANCE)
+                        if deadline < earliest:
+                            last_chance = True
+                            deadline = earliest
                 timeout = time_left(deadline if permit_deadline is None else min(deadline, permit_deadline))
 
                 if reads:
-                    self._receive_events(request, timeout, stream_id, has_stream=permit_deadline is None)
+                    fatal = permit_deadline is None and not sending
+                    if timeout == 0 and not fatal and has_read:
+                        # Some streams still return data then, and the server may send other frames without end.
+                        raise PoolTimeout()
+                    has_read = True
+                    self._receive_events(request, timeout, stream_id, fatal)
                     with self._h2_lock:
                         if not self._h2_state._data_to_send:
                             continue
@@ -583,7 +600,7 @@ class HTTP2Connection(ConnectionInterface):
                         self._waiting.pop(turn, None)
                     if not isinstance(exc, PoolTimeout):
                         raise
-                    if self._read_count == read_count:
+                    if seen == (self._window_updates if sending else self._read_count):
                         if permit_deadline is not None:
                             raise
                         if not last_chance:
@@ -592,6 +609,8 @@ class HTTP2Connection(ConnectionInterface):
                             last_chance = True
                             deadline = time.monotonic() + self.LAST_CHANCE
                             continue
+                        if sending:
+                            raise
                         # The request that reads may have more time, but no new ones should join it on this connection.
                         self._connection_error = True
                         raise ReadTimeout("The server sent nothing on a shared connection") from None
@@ -619,7 +638,7 @@ class HTTP2Connection(ConnectionInterface):
                 turn.set()
 
     def _receive_events(
-        self, request: Request, timeout: float | None, stream_id: int | None = None, has_stream: bool = True
+        self, request: Request, timeout: float | None, stream_id: int | None = None, fatal: bool = True
     ) -> None:
         """
         Read some data from the network and dispatch the resulting events.
@@ -631,7 +650,7 @@ class HTTP2Connection(ConnectionInterface):
                 raise ConnectionNotAvailable()
             raise RemoteProtocolError(self._connection_terminated)
 
-        events = self._read_incoming_data(timeout, stream_id, has_stream)
+        events = self._read_incoming_data(timeout, stream_id, fatal)
         for event in events:
             if isinstance(event, h2.events.RemoteSettingsChanged):
                 with Trace("receive_remote_settings", logger, request) as trace:
@@ -660,6 +679,9 @@ class HTTP2Connection(ConnectionInterface):
                     last.flow_controlled_length += event.flow_controlled_length
                 else:
                     queue.append(event)
+
+            elif isinstance(event, h2.events.WindowUpdated):
+                self._window_updates += 1
 
             elif isinstance(event, h2.events.ConnectionTerminated):
                 self._connection_terminated = event
@@ -768,7 +790,7 @@ class HTTP2Connection(ConnectionInterface):
     # Wrappers around network read/write operations...
 
     def _read_incoming_data(
-        self, timeout: float | None, stream_id: int | None, has_stream: bool
+        self, timeout: float | None, stream_id: int | None, fatal: bool
     ) -> list[h2.events.Event]:
         if self._read_exception is not None:
             raise self._read_exception  # pragma: no cover
@@ -795,8 +817,9 @@ class HTTP2Connection(ConnectionInterface):
             return events
         except Exception as exc:
             if isinstance(exc, ReadTimeout):
-                # A request that has no stream, or none any more, must not fail the others. They may have more time.
-                if not has_stream:
+                # A request that does not wait for an answer yet, or not any more, must not fail the others. They may
+                # have more time.
+                if not fatal:
                     raise PoolTimeout(exc) from exc
                 if stream_id is not None and stream_id not in self._events:
                     raise exc
@@ -865,7 +888,18 @@ class HTTP2Connection(ConnectionInterface):
         WindowUpdated frames have increased the flow rate.
         https://tools.ietf.org/html/rfc7540#section-6.9
         """
-        self._wait_for_data(request, lambda: self._outgoing_flow(stream_id) > 0)
+        read_count = self._read_count
+        try:
+            self._wait_for_data(request, lambda: self._outgoing_flow(stream_id) > 0, sending=True)
+        except PoolTimeout as exc:
+            with self._h2_lock:
+                stream = self._h2_state.streams.get(stream_id)
+                shared_window = self._h2_state.outbound_flow_control_window
+                if self._read_count == read_count or (stream and shared_window < stream.outbound_flow_control_window):
+                    # The server is silent, or holds up all uploads. The other requests may have more time, but no new
+                    # ones should join them on this connection.
+                    self._connection_error = True
+            raise WriteTimeout("The server did not allow more data to be sent") from exc
 
     # Interface for connection pooling...
 

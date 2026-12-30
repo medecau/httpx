@@ -1517,6 +1517,86 @@ async def test_h2_answer_arrives_while_the_program_is_busy() -> None:
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("anyio_backend", ["asyncio"])  # On trio, the tests do not use the real clock.
+@pytest.mark.parametrize("other_request_reads", [False, True])
+@pytest.mark.parametrize("silent", [False, True])
+async def test_h2_write_timeout_of_a_stalled_upload(silent: bool, other_request_reads: bool) -> None:
+    """
+    An upload that waits until the server allows more data has the write timeout, even if the server sends other frames.
+    This must not fail the other requests. The connection takes new ones unless the server is silent, or allows no
+    data for another upload either.
+    """
+
+    class PingStream(PushStream):
+        async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+            await anyio.sleep(0.05)
+            if not self._buffer and not silent:
+                return hyperframe.frame.PingFrame(opaque_data=bytes(8)).serialize()
+            return await super().read(max_bytes, timeout)
+
+    settings = hyperframe.frame.SettingsFrame().serialize()
+    buffer = [settings, h2_response_headers(1)]
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    async with httpcore2.AsyncHTTP2Connection(origin, PingStream(buffer)) as conn:
+        async with conn.stream("GET", "https://example.com/") as response:
+            async with anyio.create_task_group() as task_group:
+                if other_request_reads:
+                    task_group.start_soon(response.aread)
+                    await anyio.wait_all_tasks_blocked()
+                for available in [False] if silent else [True, False]:
+                    started = time.monotonic()
+                    with pytest.raises(httpcore2.WriteTimeout):
+                        await conn.request(
+                            "POST",
+                            "https://example.com/",
+                            headers={"content-length": "70000"},
+                            content=bytes(70000),
+                            extensions={"timeout": {"write": 0.3}},
+                        )
+                    assert 0.3 <= time.monotonic() - started < 0.9
+                    assert conn.is_available() is available
+                buffer.append(hyperframe.frame.DataFrame(stream_id=1, data=b"OK", flags=["END_STREAM"]).serialize())
+            assert await response.aread() == b"OK"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("anyio_backend", ["asyncio"])  # On trio, the tests do not use the real clock.
+async def test_h2_write_timeout_of_uploads_that_share_a_slow_connection() -> None:
+    """
+    All requests share one window. An upload may have to wait until the others have sent their data, and should not time
+    out as long as the server goes on.
+    """
+
+    class SlowStream(PushStream):
+        async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+            await anyio.sleep(0.2)
+            return self._buffer.pop(0)
+
+    async def upload(size: int) -> None:
+        response = await conn.request(
+            "POST",
+            "https://example.com/",
+            headers={"content-length": str(size)},
+            content=bytes(size),
+            extensions={"timeout": {"write": 0.3}},
+        )
+        assert response.status == 200
+
+    end = [
+        hyperframe.frame.DataFrame(stream_id, data=b"", flags=["END_STREAM"]).serialize() for stream_id in (1, 3, 5, 7)
+    ]
+    answers = [h2_response_headers(stream_id) for stream_id in (1, 3, 5, 7)]
+    update = hyperframe.frame.WindowUpdateFrame(0, window_increment=1000).serialize()
+    buffer = [hyperframe.frame.SettingsFrame().serialize(), update, update, update, b"".join(answers + end)]
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    async with httpcore2.AsyncHTTP2Connection(origin, SlowStream(buffer)) as conn:
+        async with anyio.create_task_group() as task_group:
+            for size in (65535, 1000, 1000, 1000):
+                task_group.start_soon(upload, size)
+    assert not buffer
+
+
+@pytest.mark.anyio
 async def test_h2_request_woken_to_read_leaves_without_reading() -> None:
     """
     A request that was woken to read next may find that it does not have to, here because the connection was closed. It

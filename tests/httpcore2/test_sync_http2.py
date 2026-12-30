@@ -4,7 +4,7 @@ The sync HTTP/2 connection when several threads share it. Tests of its other beh
 
 import threading
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from typing import Any
 
 import hpack
@@ -163,6 +163,29 @@ def test_h2_response_closed_in_the_middle_of_other_work(monkeypatch: pytest.Monk
         third.close()
         turn.wait(0)
         assert conn.is_idle()
+
+
+def test_h2_pool_timeout_of_zero() -> None:
+    """
+    A request without any time to wait for a stream can still use the server's limit if that has already arrived.
+    """
+    answers = [
+        hyperframe.frame.HeadersFrame(
+            stream_id=stream_id,
+            data=hpack.Encoder().encode([(b":status", b"200")]),
+            flags=["END_HEADERS", "END_STREAM"],
+        ).serialize()
+        for stream_id in (3, 1)
+    ]
+    stream = httpcore2.MockStream([hyperframe.frame.SettingsFrame().serialize(), *answers])
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    with httpcore2.HTTP2Connection(origin=origin, stream=stream) as conn:
+
+        def body() -> Iterator[bytes]:
+            response = conn.request("GET", "https://example.com/", extensions={"timeout": {"pool": 0}})
+            yield str(response.status).encode()
+
+        assert conn.request("POST", "https://example.com/", content=body()).status == 200
 
 
 def test_event_set_twice() -> None:

@@ -56,6 +56,9 @@ unable to receive data within this time frame, a `ReadTimeout` exception is rais
 * The **write** timeout specifies the maximum duration to wait for a chunk of
 data to be sent (for example, a chunk of the request body). If HTTPX is unable
 to send data within this time frame, a `WriteTimeout` exception is raised.
+Over HTTP/2, this includes the time until the server allows more data to be sent.
+Many servers do so only after half of the data that they allowed before has arrived,
+so uploads over a slow connection may need a longer timeout.
 * The **pool** timeout specifies the maximum duration to wait for acquiring
 a connection from the connection pool. If HTTPX is unable to acquire a connection
 within this time frame, a `PoolTimeout` exception is raised. A related
