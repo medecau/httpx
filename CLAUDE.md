@@ -32,7 +32,7 @@ git log --oneline main..upstream/main
 git log --oneline --no-merges upstream/main..main
 ```
 
-`README.md`, `docs/`, and the `httpcore2` docs describe the fork, so keep their fork notices, install commands, and version policy when upstream edits conflict with them. The fork deleted what served upstream's publishing and hosting: `.github/workflows/publish.yml`, the `deploy-docs` job in `main.yml`, `redirects/`, `wrangler.toml`, and `.github/ISSUE_TEMPLATE/`. It also deleted what the switch from MkDocs to pdoc replaced: both `mkdocs.yml` files, `docs/overrides/`, `docs/css/`, `docs/api.md`, and `connections.md` and `table-of-contents.md` in `src/httpcore2/docs/`. Keep all of them deleted when upstream changes them, and move new text from `docs/api.md` into docstrings.
+`README.md`, `docs/`, and the `httpcore2` docs describe the fork, so keep their fork notices, install commands, and version policy when upstream edits conflict with them. The fork deleted what served upstream's publishing and hosting: `.github/workflows/publish.yml`, the `deploy-docs` job in `main.yml`, `redirects/`, `wrangler.toml`, and `.github/ISSUE_TEMPLATE/`. It also deleted `.github/workflows/benchmark.yml`, which needs an account at CodSpeed that the fork does not have. Finally, it deleted what the switch from MkDocs to pdoc replaced: both `mkdocs.yml` files, `docs/overrides/`, `docs/css/`, `docs/api.md`, and `connections.md` and `table-of-contents.md` in `src/httpcore2/docs/`. Keep all of them deleted when upstream changes them, and move new text from `docs/api.md` into docstrings.
 
 Upstream writes its guides for MkDocs. After a merge, run `scripts/docs` and fix what it reports, see [Documentation](#documentation).
 
@@ -66,7 +66,7 @@ uv run pytest -m "not network"                                                  
 
 - Use `uv run pytest <path>` while iterating. `scripts/test <path>` always fails locally, because it applies the 100% coverage gate to the subset.
 - `scripts/lint` covers only the two packages, their tests, and `benchmark/`, but `scripts/check` runs ruff on the whole repository. After editing `scripts/` or `tests/test_benchmark*.py`, run `uv run ruff format` and `uv run ruff check --fix`.
-- `tests/test_benchmark*.py` are CodSpeed tests that also run in the normal suite.
+- `tests/test_benchmark*.py` are benchmarks for `pytest-codspeed`. CI runs them only as tests in the normal suite. To measure locally, add `--codspeed` to `uv run pytest tests/test_benchmark.py`.
 
 ## Sync and async code
 
