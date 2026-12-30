@@ -80,6 +80,25 @@ class CheckedEncoder(hpack.Encoder):
     def encode(self, headers: Any, huffman: bool = True) -> bytes:
         return super().encode(list(headers), huffman)
 
+    @property
+    def header_table_size(self) -> int:
+        return self.header_table.maxsize
+
+    @header_table_size.setter
+    def header_table_size(self, value: int) -> None:
+        """
+        Handle a new upper limit from the server for the size of the compression table.
+
+        hpack searches the whole table for each header, so use at most the default size. It also keeps every change
+        until the next request, and forgets to announce them if the last one repeats the same size. The server needs
+        only the smallest and the last size (RFC 7541, section 4.2).
+        """
+        size = min(value, self.header_table.DEFAULT_SIZE)
+        if size != self.header_table.maxsize:
+            self.header_table.maxsize = size
+            smallest = min(self.table_size_changes, default=size)
+            self.table_size_changes = [smallest, size] if smallest < size else [size]
+
 
 class H2Connection(h2.connection.H2Connection):
     """
@@ -97,7 +116,6 @@ class H2Connection(h2.connection.H2Connection):
 class AsyncHTTP2Connection(AsyncConnectionInterface):
     READ_NUM_BYTES = 64 * 1024
     CONFIG = h2.config.H2Configuration(validate_inbound_headers=False)
-    MAX_HEADER_TABLE_SIZE = 4096  # The default of HTTP/2.
     # How long closing a response may take to tell the server that nobody reads the rest.
     CANCEL_STREAM_TIMEOUT = 1.0
 
@@ -585,12 +603,6 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
                 self._connection_terminated = event
 
     async def _receive_remote_settings_change(self, event: h2.events.RemoteSettingsChanged) -> None:
-        with self._h2_lock:
-            # The server only sets an upper limit for the table of our request headers, and hpack searches the whole
-            # table for each header. Do not set a lower size again, because hpack would then not announce it.
-            if self._h2_state.encoder.header_table_size > self.MAX_HEADER_TABLE_SIZE:
-                self._h2_state.encoder.header_table_size = self.MAX_HEADER_TABLE_SIZE
-
         max_concurrent_streams = event.changed_settings.get(h2.settings.SettingCodes.MAX_CONCURRENT_STREAMS)
         remote_max_streams = (
             max_concurrent_streams.new_value

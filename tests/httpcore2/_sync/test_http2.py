@@ -902,21 +902,34 @@ def test_http2_refused_request_headers() -> None:
     assert dict(hpack.Decoder().decode(headers.data, raw=True))[b"x-new"] == b"1"
 
 
-@pytest.mark.parametrize("announced, used", [(0, 0), (1000, 1000), (2**32 - 1, 4096)])
+@pytest.mark.parametrize(
+    "announced, used",
+    [([0], [0]), ([1000, 1000], [1000]), ([2, 0, 1, 4096], [0, 4096]), ([2**32 - 1], []), ([2**32 - 1, 5000] * 9, [])],
+)
 
-def test_http2_header_table_size(announced: int, used: int) -> None:
+def test_http2_header_table_size(announced: list[int], used: list[int]) -> None:
     """
-    The server may lower the size of our header table, but not raise it above the default.
+    The server may lower the size of our header table, but not raise it above the default. The next request announces
+    the smallest and the last size.
     """
-    settings = {hyperframe.frame.SettingsFrame.HEADER_TABLE_SIZE: announced}
-    stream = httpcore2.MockStream([hyperframe.frame.SettingsFrame(settings=settings).serialize(), h2_response(1)])
+    settings = [
+        hyperframe.frame.SettingsFrame(settings={hyperframe.frame.SettingsFrame.HEADER_TABLE_SIZE: size}).serialize()
+        for size in announced
+    ]
+    stream = RecordingStream([b"".join(settings) + h2_response(1), h2_response(3)])
     origin = httpcore2.Origin(b"https", b"example.com", 443)
+    decoder = hpack.Decoder()
     with httpcore2.HTTP2Connection(origin=origin, stream=stream) as conn:
-        conn.request("GET", "https://example.com/")
-        encoder = conn._h2_state.encoder
-        assert encoder.header_table_size == used
-        # The next request has to announce the change.
-        assert encoder.header_table.resized
+        for _ in range(2):
+            conn.request("GET", "https://example.com/", headers={"x-name": "value"})
+            assert conn._h2_state.encoder.header_table_size <= 4096
+
+    first, second = [frame for frame in stream.frames if isinstance(frame, hyperframe.frame.HeadersFrame)]
+    expected = decoder.decode(first.data)
+    decoder.max_allowed_table_size = announced[-1]
+    assert decoder.decode(second.data) == expected
+    updates = b"".join(bytes([0x20 | size]) if size < 31 else b"" for size in used)
+    assert second.data.startswith(updates)
 
 
 @pytest.mark.parametrize(
