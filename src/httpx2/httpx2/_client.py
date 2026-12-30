@@ -1049,6 +1049,7 @@ class Client(BaseClient):
 
             response = self._send_single_request(request)
             try:
+                self.cookies.extract_cookies(response)
                 for hook in self._event_hooks["response"]:
                     hook(response)
                 response.history = list(history)
@@ -1089,7 +1090,6 @@ class Client(BaseClient):
         if response.is_closed:
             # A response that arrives closed never closes its stream, so its time is recorded here.
             response.stream.elapsed = datetime.timedelta(seconds=time.perf_counter() - start)
-        self.cookies.extract_cookies(response)
         response.default_encoding = self._default_encoding
 
         logger.info(
@@ -1893,6 +1893,7 @@ class AsyncClient(BaseClient):
 
             response = await self._send_single_request(request)
             try:
+                self.cookies.extract_cookies(response)
                 for hook in self._event_hooks["response"]:
                     await hook(response)
 
@@ -1933,7 +1934,6 @@ class AsyncClient(BaseClient):
         if response.is_closed:
             # A response that arrives closed never closes its stream, so its time is recorded here.
             response.stream.elapsed = datetime.timedelta(seconds=time.perf_counter() - start)
-        self.cookies.extract_cookies(response)
         response.default_encoding = self._default_encoding
 
         logger.info(

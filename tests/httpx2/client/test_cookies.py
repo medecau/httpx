@@ -1,5 +1,6 @@
 import time
 import urllib.request
+from collections.abc import AsyncIterator, Iterator
 from http.cookiejar import Cookie, CookieJar, DefaultCookiePolicy
 
 import pytest
@@ -287,3 +288,37 @@ def test_cookie_policy_sees_url_without_query() -> None:
     client.get("http://user:secret@example.org/set_cookie?q=1#frag")
 
     assert urls == ["http://example.org/set_cookie"]
+
+
+@pytest.mark.anyio
+async def test_response_is_closed_when_cookies_cannot_be_extracted() -> None:
+    closed: list[str] = []
+
+    class Stream(httpx2.SyncByteStream, httpx2.AsyncByteStream):
+        def __iter__(self) -> Iterator[bytes]:
+            yield b""  # pragma: no cover
+
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            yield b""  # pragma: no cover
+
+        def close(self) -> None:
+            closed.append("sync")
+
+        async def aclose(self) -> None:
+            closed.append("async")
+
+    class FailingPolicy(DefaultCookiePolicy):
+        def set_ok(self, cookie: Cookie, request: urllib.request.Request) -> bool:
+            raise ValueError("cannot handle this cookie")
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, headers={"set-cookie": "a=b"}, stream=Stream())
+
+    cookies = CookieJar(FailingPolicy())
+    with httpx2.Client(transport=httpx2.MockTransport(handler), cookies=cookies) as client:
+        with pytest.raises(ValueError, match="cannot handle"):
+            client.get("http://example.org/")
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(handler), cookies=cookies) as async_client:
+        with pytest.raises(ValueError, match="cannot handle"):
+            await async_client.get("http://example.org/")
+    assert closed == ["sync", "async"]
