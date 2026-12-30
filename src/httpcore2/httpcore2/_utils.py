@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import math
 import select
 import socket
 import sys
+import time
 from collections.abc import (
     AsyncIterable,
     AsyncIterator,
@@ -15,6 +17,10 @@ from types import AsyncGeneratorType
 from typing import TypeVar
 
 T = TypeVar("T")
+
+
+def time_left(deadline: float) -> float | None:
+    return None if deadline == math.inf else max(deadline - time.monotonic(), 0)
 
 
 def is_socket_readable(sock: socket.socket | None) -> bool:

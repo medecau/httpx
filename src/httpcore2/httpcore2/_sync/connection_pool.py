@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import math
 import ssl
 import sys
+import time
 import types
 from collections.abc import Iterable, Iterator
 from typing import Self
@@ -12,6 +14,7 @@ from .._exceptions import ConnectionNotAvailable, UnsupportedProtocol
 from .._models import Origin, Proxy, Request, Response
 from .._synchronization import Event, ShieldCancellation, ThreadLock
 from .._types import SOCKET_OPTION
+from .._utils import time_left
 from .connection import HTTPConnection
 from .interfaces import ConnectionInterface, RequestInterface
 
@@ -213,6 +216,7 @@ class ConnectionPool(RequestInterface):
 
         timeouts = request.extensions.get("timeout", {})
         timeout = timeouts.get("pool", None)
+        deadline = math.inf if timeout is None else time.monotonic() + timeout
 
         with self._optional_thread_lock:
             # Add the incoming request to our request queue.
@@ -228,7 +232,7 @@ class ConnectionPool(RequestInterface):
                 self._close_connections(closing)
 
                 # Wait until this request has an assigned connection.
-                connection = pool_request.wait_for_connection(timeout=timeout)
+                connection = pool_request.wait_for_connection(timeout=time_left(deadline))
 
                 try:
                     # Send the request on the assigned connection.

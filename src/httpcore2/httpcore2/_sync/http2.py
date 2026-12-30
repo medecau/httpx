@@ -30,7 +30,7 @@ from .._exceptions import (
 from .._models import Origin, Request, Response
 from .._synchronization import Event, Lock, Semaphore, ShieldCancellation, ThreadLock
 from .._trace import Trace
-from .._utils import safe_iterate
+from .._utils import safe_iterate, time_left
 from .interfaces import ConnectionInterface
 
 logger = logging.getLogger("httpcore2.http2")
@@ -43,10 +43,6 @@ ILLEGAL_HEADER_VALUE_REGEX = re.compile(rb"[\0\r\n\v\f]")
 
 def has_body_headers(request: Request) -> bool:
     return any(k.lower() == b"content-length" or k.lower() == b"transfer-encoding" for k, _v in request.headers)
-
-
-def time_left(deadline: float) -> float | None:
-    return None if deadline == math.inf else max(deadline - time.monotonic(), 0)
 
 
 class HTTPConnectionState(enum.IntEnum):

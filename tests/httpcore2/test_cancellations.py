@@ -15,6 +15,7 @@ import pytest
 from trio.testing import MockClock
 
 import httpcore2
+from httpcore2._async.connection_pool import AsyncPoolRequest
 
 
 @pytest.fixture(params=["asyncio", "trio"])
@@ -1003,3 +1004,40 @@ async def test_h2_task_cancellation_of_the_next_reader() -> None:
             with pytest.raises(asyncio.CancelledError):
                 await requests[1]
             assert await requests[2] == 200
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("anyio_backend", ["asyncio"])  # On trio, the tests do not use the real clock.
+async def test_pool_timeout_includes_the_wait_for_a_connection_that_cannot_be_used(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """
+    With `http2=True`, requests wait for a connection that may turn out to use HTTP/1.1, and then they need another
+    one. This should not give them the whole pool timeout again.
+    """
+    timeouts: list[float | None] = []
+    wait_for_connection = AsyncPoolRequest.wait_for_connection
+
+    async def recorded_wait(self: AsyncPoolRequest, timeout: float | None = None) -> Any:
+        timeouts.append(timeout)
+        return await wait_for_connection(self, timeout)
+
+    monkeypatch.setattr(AsyncPoolRequest, "wait_for_connection", recorded_wait)
+
+    class SlowConnectBackend(httpcore2.AsyncMockBackend):
+        async def connect_tcp(self, *args: Any, **kwargs: Any) -> httpcore2.AsyncNetworkStream:
+            await anyio.sleep(0.1)
+            return await super().connect_tcp(*args, **kwargs)
+
+    async def wait_for_first() -> None:
+        with pytest.raises(httpcore2.PoolTimeout):
+            await pool.request("GET", "https://example.com/", extensions={"timeout": {"pool": 0.2}})
+
+    backend = SlowConnectBackend([b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"])
+    async with httpcore2.AsyncConnectionPool(network_backend=backend, max_connections=1, http2=True) as pool:
+        async with anyio.create_task_group() as task_group:
+            task_group.start_soon(wait_for_first)
+            async with pool.stream("GET", "https://example.com/"):
+                await anyio.sleep(0.3)
+    assert len(timeouts) == 3
+    assert timeouts[-1] is not None and timeouts[-1] < 0.15
