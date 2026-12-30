@@ -207,8 +207,6 @@ class HTTP2Connection(ConnectionInterface):
                         self.close()
                     raise exc
 
-                self._sent_connection_init = True
-
                 # Start at 1 until the server's initial SETTINGS frame arrives.
                 self._max_streams = 1
 
@@ -217,6 +215,7 @@ class HTTP2Connection(ConnectionInterface):
 
                 local_settings_max_streams = self._h2_state.local_settings.max_concurrent_streams
                 self._max_streams_semaphore = Semaphore(local_settings_max_streams)
+                self._sent_connection_init = True
 
                 # A cancellation halfway would leave more permits than `_max_streams`.
                 with ShieldCancellation():
@@ -232,7 +231,7 @@ class HTTP2Connection(ConnectionInterface):
             if not self._max_streams_semaphore.acquire_if_available():
                 self._wait_for_stream_permit(request, deadline)
             with self._h2_lock:
-                if not self._max_streams_deficit:
+                if not self._max_streams_deficit or not self.is_available():
                     break
                 self._max_streams_deficit -= 1
 
@@ -749,7 +748,12 @@ class HTTP2Connection(ConnectionInterface):
         # not have any kind of locking in place around it.
         with self._h2_lock:
             self._h2_state.close_connection()
-        self._state = HTTPConnectionState.CLOSED
+            self._state = HTTPConnectionState.CLOSED
+            if self._sent_connection_init:
+                # Lend a permit to the requests that wait for a stream. Each one that finds out passes it on.
+                if not self._max_streams_semaphore.acquire_if_available():
+                    self._max_streams_deficit += 1
+                self._max_streams_semaphore.release()
         self._network_stream.close()
 
     # Wrappers around network read/write operations...

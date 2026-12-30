@@ -10,7 +10,7 @@ from typing import Self
 
 from .._backends.sync import SyncBackend
 from .._backends.base import NetworkBackend
-from .._exceptions import ConnectionNotAvailable, UnsupportedProtocol
+from .._exceptions import ConnectError, ConnectionNotAvailable, UnsupportedProtocol
 from .._models import Origin, Proxy, Request, Response
 from .._synchronization import Event, ShieldCancellation, ThreadLock
 from .._types import SOCKET_OPTION
@@ -24,6 +24,7 @@ class PoolRequest:
         self.request = request
         self.connection: ConnectionInterface | None = None
         self._connection_acquired = Event()
+        self._pool_closed = False
 
     def assign_to_connection(self, connection: ConnectionInterface | None) -> None:
         self.connection = connection
@@ -34,13 +35,21 @@ class PoolRequest:
         self._connection_acquired = Event()
 
     def wait_for_connection(self, timeout: float | None = None) -> ConnectionInterface:
-        if self.connection is None:
+        if self.connection is None and not self._pool_closed:
             self._connection_acquired.wait(timeout=timeout)
-        assert self.connection is not None
+        if self.connection is None:
+            raise ConnectError("The connection pool was closed")
         return self.connection
 
+    def pool_closed(self) -> None:
+        """
+        Do not let the request use another connection. Nothing would close it.
+        """
+        self._pool_closed = True
+        self._connection_acquired.set()
+
     def is_queued(self) -> bool:
-        return self.connection is None
+        return self.connection is None and not self._pool_closed
 
 
 class ConnectionPool(RequestInterface):
@@ -399,6 +408,8 @@ class ConnectionPool(RequestInterface):
         with self._optional_thread_lock:
             closing_connections = list(self._connections)
             self._connections = []
+            for pool_request in self._requests:
+                pool_request.pool_closed()
         self._close_connections(closing_connections)
 
     def __enter__(self) -> Self:

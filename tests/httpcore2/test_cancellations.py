@@ -1339,3 +1339,33 @@ async def test_h2_reset_of_an_upload_that_waits() -> None:
                 buffer.append(end[0])
         assert response.content == b""
         assert conn.is_idle()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("http2", [False, True])
+async def test_connection_pool_close_ends_waiting_requests(http2: bool) -> None:
+    """
+    A request that waits when the pool is closed should not be sent afterwards, on a connection that nothing closes.
+    """
+    limit = hyperframe.frame.SettingsFrame(settings={hyperframe.frame.SettingsFrame.MAX_CONCURRENT_STREAMS: 1})
+    answer = [limit.serialize(), h2_response_headers(1)] if http2 else [b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n"]
+    buffers = [answer]
+
+    class Backend(httpcore2.AsyncMockBackend):
+        async def connect_tcp(self, *args: Any, **kwargs: Any) -> httpcore2.AsyncNetworkStream:
+            return PushStream(buffers.pop())
+
+    pool = httpcore2.AsyncConnectionPool(http1=not http2, http2=http2, max_connections=1, network_backend=Backend([]))
+
+    async def wait() -> None:
+        with pytest.raises(httpcore2.ConnectError):
+            await pool.request("GET", "http://example.com/")
+
+    async with pool.stream("GET", "http://example.com/"):
+        with anyio.fail_after(5):
+            async with anyio.create_task_group() as task_group:
+                task_group.start_soon(wait)
+                task_group.start_soon(wait)
+                await anyio.wait_all_tasks_blocked()
+                await pool.aclose()
+    assert not pool.connections

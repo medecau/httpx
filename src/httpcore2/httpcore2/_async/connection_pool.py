@@ -10,7 +10,7 @@ from typing import Self
 
 from .._backends.auto import AutoBackend
 from .._backends.base import AsyncNetworkBackend
-from .._exceptions import ConnectionNotAvailable, UnsupportedProtocol
+from .._exceptions import ConnectError, ConnectionNotAvailable, UnsupportedProtocol
 from .._models import Origin, Proxy, Request, Response
 from .._synchronization import AsyncEvent, AsyncShieldCancellation, AsyncThreadLock
 from .._types import SOCKET_OPTION
@@ -24,6 +24,7 @@ class AsyncPoolRequest:
         self.request = request
         self.connection: AsyncConnectionInterface | None = None
         self._connection_acquired = AsyncEvent()
+        self._pool_closed = False
 
     def assign_to_connection(self, connection: AsyncConnectionInterface | None) -> None:
         self.connection = connection
@@ -34,13 +35,21 @@ class AsyncPoolRequest:
         self._connection_acquired = AsyncEvent()
 
     async def wait_for_connection(self, timeout: float | None = None) -> AsyncConnectionInterface:
-        if self.connection is None:
+        if self.connection is None and not self._pool_closed:
             await self._connection_acquired.wait(timeout=timeout)
-        assert self.connection is not None
+        if self.connection is None:
+            raise ConnectError("The connection pool was closed")
         return self.connection
 
+    def pool_closed(self) -> None:
+        """
+        Do not let the request use another connection. Nothing would close it.
+        """
+        self._pool_closed = True
+        self._connection_acquired.set()
+
     def is_queued(self) -> bool:
-        return self.connection is None
+        return self.connection is None and not self._pool_closed
 
 
 class AsyncConnectionPool(AsyncRequestInterface):
@@ -399,6 +408,8 @@ class AsyncConnectionPool(AsyncRequestInterface):
         with self._optional_thread_lock:
             closing_connections = list(self._connections)
             self._connections = []
+            for pool_request in self._requests:
+                pool_request.pool_closed()
         await self._close_connections(closing_connections)
 
     async def __aenter__(self) -> Self:
