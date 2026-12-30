@@ -849,7 +849,8 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
         return expire_at is not None and now > expire_at
 
     def is_idle(self) -> bool:
-        return self._state == HTTPConnectionState.IDLE
+        # The pool closes a connection that no request uses and that is not idle, as when it failed without a stream.
+        return self._state == HTTPConnectionState.IDLE and self.is_available()
 
     def can_multiplex(self) -> bool:
         return True

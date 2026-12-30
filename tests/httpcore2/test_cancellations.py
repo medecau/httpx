@@ -1145,6 +1145,39 @@ async def test_h2_refused_request_does_not_share_its_stream_id() -> None:
 
 
 @pytest.mark.anyio
+async def test_connection_pool_replaces_unusable_connection_of_a_waiting_request() -> None:
+    """
+    A connection may fail while its only request waits for a stream. It must not keep its slot of the pool.
+    """
+    end = hyperframe.frame.DataFrame(stream_id=1, data=b"", flags=["END_STREAM"]).serialize()
+    first: list[bytes] = []
+    buffers = [first, [hyperframe.frame.SettingsFrame().serialize(), h2_response_headers(1) + end]]
+
+    class Backend(httpcore2.AsyncMockBackend):
+        async def connect_tcp(self, *args: Any, **kwargs: Any) -> httpcore2.AsyncNetworkStream:
+            return PushStream(buffers.pop(0))
+
+    async with httpcore2.AsyncConnectionPool(
+        http1=False, http2=True, max_connections=1, network_backend=Backend([])
+    ) as pool:
+
+        async def get(scope: anyio.CancelScope) -> None:
+            with scope:
+                response = await pool.request("GET", "http://example.com/", extensions={"timeout": {"pool": 1}})
+                assert response.status == 200
+
+        cancelled, waiting = anyio.CancelScope(), anyio.CancelScope()
+        async with anyio.create_task_group() as task_group:
+            for scope in (cancelled, waiting):
+                task_group.start_soon(get, scope)
+                await anyio.wait_all_tasks_blocked()
+            cancelled.cancel()
+            await anyio.wait_all_tasks_blocked()
+            first.append(b"")
+        assert not buffers
+
+
+@pytest.mark.anyio
 async def test_connection_pool_keeps_idle_connection_of_a_starting_request() -> None:
     """
     An HTTP/2 connection is still idle when a request has just been assigned to it. The pool must not close it to make
