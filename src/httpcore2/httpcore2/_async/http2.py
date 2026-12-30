@@ -653,7 +653,7 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
                 return
             if stream_id in self._waiting.values():
                 self._wake_waiting()
-            cancelled = self.is_available() and self._cancel_stream(stream_id, events)
+            cancelled = self._is_alive() and self._cancel_stream(stream_id, events)
         try:
             # If a request is writing at the moment, it sends the new frames as well. (If a thread finishes its write
             # at this very moment, they wait for the next one.)
@@ -828,11 +828,17 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
         return not self.is_closed()
 
     def is_available(self) -> bool:
+        return self._is_alive() and not self._connection_error and not self._used_all_stream_ids
+
+    def _is_alive(self) -> bool:
+        """
+        Whether the running requests can go on, even if the connection does not take new ones.
+        """
         return (
             self._state != HTTPConnectionState.CLOSED
-            and not self._connection_error
-            and not self._used_all_stream_ids
-            and not (self._h2_state.state_machine.state == h2.connection.ConnectionState.CLOSED)
+            and self._read_exception is None
+            and self._write_exception is None
+            and self._h2_state.state_machine.state != h2.connection.ConnectionState.CLOSED
         )
 
     def has_expired(self) -> bool:

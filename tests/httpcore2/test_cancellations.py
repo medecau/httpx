@@ -1064,6 +1064,27 @@ class PushStream(SlowReadStream):
 
 
 @pytest.mark.anyio
+async def test_h2_stream_is_cancelled_after_a_read_timeout() -> None:
+    """
+    After a read timeout, the connection takes no new requests, but a running one may go on. The server should not send
+    it the answers that nobody waits for any more, because they would use up the flow-control window.
+    """
+    buffer = [hyperframe.frame.SettingsFrame().serialize(), h2_response_headers(1)]
+    stream = PushStream(buffer)
+    async with httpcore2.AsyncHTTP2Connection(httpcore2.Origin(b"https", b"example.com", 443), stream) as conn:
+        async with conn.stream("GET", "https://example.com/") as response:
+            async with anyio.create_task_group() as task_group:
+                task_group.start_soon(response.aread)
+                await anyio.wait_all_tasks_blocked()
+                with pytest.raises(httpcore2.ReadTimeout):
+                    await conn.request("GET", "https://example.com/", extensions={"timeout": {"read": 0.05}})
+                assert not conn.is_available()
+                assert stream.written[-1] == hyperframe.frame.RstStreamFrame(stream_id=3, error_code=8).serialize()
+                buffer.append(hyperframe.frame.DataFrame(stream_id=1, data=b"data", flags=["END_STREAM"]).serialize())
+        assert response.content == b"data"
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("reads_for_all", [True, False])
 async def test_h2_response_closed_while_another_task_reads_it(reads_for_all: bool) -> None:
     """
