@@ -932,3 +932,87 @@ def test_connection_pool_multiplexes_idle_http2_connection_within_a_pass() -> No
                 nursery.start_soon(fetch, pool)
 
     assert QueueObservingPool.max_queued_after_pass == 0
+
+
+class FailingBackend(httpcore2.MockBackend):
+    """
+    The first `failures` attempts to connect fail, after the connect timeout or after `delay`.
+    """
+
+    def __init__(self, buffer: list[bytes], failures: int, delay: float | None = None) -> None:
+        super().__init__(buffer, http2=True)
+        self.failures = failures
+        self.delay = delay
+        self.timeouts: list[float] = []
+
+    def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Iterable[httpcore2.SOCKET_OPTION] | None = None,
+    ) -> httpcore2.NetworkStream:
+        assert timeout is not None
+        self.timeouts.append(timeout)
+        if len(self.timeouts) <= self.failures:
+            concurrency.sleep(timeout if self.delay is None else self.delay)
+            raise httpcore2.ConnectTimeout()
+        return super().connect_tcp(host, port)
+
+
+@pytest.mark.parametrize("proxy", [None, httpcore2.Proxy("socks5://localhost:8080/")])
+
+def test_connect_timeouts_of_waiting_requests_do_not_add_up(proxy: httpcore2.Proxy | None) -> None:
+    """
+    With HTTP/2, requests wait for the one that connects. This wait counts towards their own connect timeout.
+    """
+    network_backend = FailingBackend([], failures=4)
+
+    def fetch(pool: httpcore2.ConnectionPool, timeout: float) -> None:
+        with pytest.raises(httpcore2.ConnectTimeout):
+            pool.request("GET", "https://example.com/", extensions={"timeout": {"connect": timeout}})
+
+    with httpcore2.ConnectionPool(http2=True, proxy=proxy, network_backend=network_backend) as pool:
+        with concurrency.open_nursery() as nursery:
+            for timeout in [0.1, 0.1, 0.1, 0.3]:
+                nursery.start_soon(fetch, pool, timeout)
+
+    # The attempts run one after another, so this is how long the last request took. It would be 0.6 if they added up.
+    assert sum(network_backend.timeouts) < 0.45
+
+
+
+def test_connection_of_a_waiting_request_stays_in_the_pool() -> None:
+    """
+    After a failed attempt, a request that waited for it connects. The pool must know this connection.
+    """
+    encoder = hpack.Encoder()
+    network_backend = FailingBackend(
+        [
+            hyperframe.frame.SettingsFrame().serialize(),
+            hyperframe.frame.HeadersFrame(
+                stream_id=1, data=encoder.encode([(b":status", b"200")]), flags=["END_HEADERS", "END_STREAM"]
+            ).serialize(),
+        ],
+        failures=1,
+        delay=0.05,
+    )
+    results: list[int | None] = []
+
+    def fetch(pool: httpcore2.ConnectionPool) -> None:
+        try:
+            response = pool.request("GET", "https://example.com/", extensions={"timeout": {"connect": 5}})
+        except httpcore2.ConnectTimeout:
+            results.append(None)
+        else:
+            results.append(response.status)
+
+    with httpcore2.ConnectionPool(http2=True, network_backend=network_backend) as pool:
+        with concurrency.open_nursery() as nursery:
+            nursery.start_soon(fetch, pool)
+            nursery.start_soon(fetch, pool)
+
+        assert results == [None, 200]
+        info = [repr(c) for c in pool.connections]
+        assert info == ["<HTTPConnection ['https://example.com:443', HTTP/2, IDLE, Request Count: 1]>"]

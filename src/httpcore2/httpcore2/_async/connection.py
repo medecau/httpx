@@ -3,6 +3,7 @@ from __future__ import annotations
 import itertools
 import logging
 import ssl
+import time
 import types
 from collections.abc import Iterable, Iterator
 from typing import Self
@@ -70,10 +71,11 @@ class AsyncHTTPConnection(AsyncConnectionInterface):
         if not self.can_handle_request(request.url.origin):
             raise RuntimeError(f"Attempted to send request to {request.url.origin} on connection to {self._origin}")
 
-        try:
-            async with self._request_lock:
+        started = time.monotonic()
+        async with self._request_lock:
+            try:
                 if self._connection is None:
-                    stream = await self._connect(request)
+                    stream = await self._connect(request, started)
 
                     ssl_object = stream.get_extra_info("ssl_object")
                     http2_negotiated = ssl_object is not None and ssl_object.selected_alpn_protocol() == "h2"
@@ -91,16 +93,21 @@ class AsyncHTTPConnection(AsyncConnectionInterface):
                             stream=stream,
                             keepalive_expiry=self._keepalive_expiry,
                         )
-        except BaseException as exc:
-            self._connect_failed = True
-            raise exc
+            except BaseException as exc:
+                self._connect_failed = True
+                raise exc
 
         return await self._connection.handle_async_request(request)
 
-    async def _connect(self, request: Request) -> AsyncNetworkStream:
+    async def _connect(self, request: Request, started: float) -> AsyncNetworkStream:
         timeouts = request.extensions.get("timeout", {})
         sni_hostname = request.extensions.get("sni_hostname", None)
         timeout = timeouts.get("connect", None)
+        if self._connect_failed and timeout is not None:
+            # This request waited while the attempt of another one failed, which counts towards its timeout.
+            timeout -= time.monotonic() - started
+            if timeout <= 0:
+                raise ConnectTimeout()
 
         retries_left = self._retries
         delays = exponential_backoff(factor=RETRIES_BACKOFF_FACTOR)
@@ -183,9 +190,9 @@ class AsyncHTTPConnection(AsyncConnectionInterface):
         return self._connection is not None and self._connection.can_multiplex()
 
     def is_closed(self) -> bool:
-        if self._connection is None:
-            return self._connect_failed
-        return self._connection.is_closed()
+        # After a failed attempt, a request that waited for it may still connect. The pool must not forget this
+        # connection until then, and it drops one that is not connected as soon as no request uses it.
+        return self._connection is not None and self._connection.is_closed()
 
     def info(self) -> str:
         if self._connection is None:

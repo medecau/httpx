@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import ssl
+import time
 import typing
 
 import socksio
@@ -222,8 +223,14 @@ class Socks5Connection(ConnectionInterface):
         sni_hostname = request.extensions.get("sni_hostname", None)
         timeout = timeouts.get("connect", None)
 
+        started = time.monotonic()
         with self._connect_lock:
             if self._connection is None:
+                if self._connect_failed and timeout is not None:
+                    # This request waited while the attempt of another one failed, which counts towards its timeout.
+                    timeout -= time.monotonic() - started
+                    if timeout <= 0:
+                        raise ConnectTimeout()
                 try:
                     # Connect to the proxy
                     stream = self._connect_to_proxy(request, timeout)
@@ -279,7 +286,7 @@ class Socks5Connection(ConnectionInterface):
                             stream=stream,
                             keepalive_expiry=self._keepalive_expiry,
                         )
-                except Exception as exc:
+                except BaseException as exc:
                     self._connect_failed = True
                     raise exc
             elif not self._connection.is_available():  # pragma: no cover
@@ -341,9 +348,8 @@ class Socks5Connection(ConnectionInterface):
         return self._connection.is_idle()
 
     def is_closed(self) -> bool:
-        if self._connection is None:  # pragma: no cover
-            return self._connect_failed
-        return self._connection.is_closed()
+        # See `HTTPConnection.is_closed()`.
+        return self._connection is not None and self._connection.is_closed()
 
     def info(self) -> str:
         if self._connection is None:  # pragma: no cover

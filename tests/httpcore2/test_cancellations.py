@@ -227,6 +227,27 @@ async def test_connection_pool_task_cancellation_during_response_close() -> None
 
 
 @pytest.mark.anyio
+async def test_connection_pool_cancellation_of_waiting_request() -> None:
+    """
+    A cancelled request that only waits for another one to connect must not make the pool forget the connection.
+    """
+
+    class SlowConnectBackend(httpcore2.AsyncMockBackend):
+        async def connect_tcp(self, *args: Any, **kwargs: Any) -> httpcore2.AsyncNetworkStream:
+            await anyio.sleep(0.05)
+            return await super().connect_tcp(*args, **kwargs)
+
+    network_backend = SlowConnectBackend([b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"])
+    async with httpcore2.AsyncConnectionPool(network_backend=network_backend, http2=True) as pool:
+        async with anyio.create_task_group() as task_group:
+            task_group.start_soon(pool.request, "GET", "https://example.com/")
+            await anyio.wait_all_tasks_blocked()
+            with anyio.move_on_after(0.01):
+                await pool.request("GET", "https://example.com/")
+        assert len(pool.connections) == 1
+
+
+@pytest.mark.anyio
 async def test_h11_timeout_during_request() -> None:
     """
     An async timeout on an HTTP/1.1 during the request writing
