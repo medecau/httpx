@@ -932,6 +932,27 @@ async def test_http2_header_table_size(announced: list[int], used: list[int]) ->
     assert second.data.startswith(updates)
 
 
+@pytest.mark.anyio
+async def test_http2_small_data_frames_are_joined() -> None:
+    """
+    The flow-control window limits the bytes of a response that wait to be read, but not the number of its frames.
+    """
+    frames = [hyperframe.frame.DataFrame(stream_id=1, data=data).serialize() for data in [b"", b"x"] * 3000]
+    end = hyperframe.frame.DataFrame(stream_id=1, data=b"end", flags=["END_STREAM"]).serialize()
+    headers = hyperframe.frame.HeadersFrame(
+        stream_id=1, data=hpack.Encoder().encode([(b":status", b"200")]), flags=["END_HEADERS"]
+    ).serialize()
+    stream = httpcore2.AsyncMockStream(
+        [hyperframe.frame.SettingsFrame().serialize(), headers, b"".join(frames) + end, h2_response(3)]
+    )
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    async with httpcore2.AsyncHTTP2Connection(origin=origin, stream=stream) as conn:
+        async with conn.stream("GET", "https://example.com/") as response:
+            await conn.request("GET", "https://example.com/")
+            assert len(conn._events[1]) == 4
+            assert await response.aread() == b"x" * 3000 + b"end"
+
+
 @pytest.mark.parametrize(
     "header",
     [

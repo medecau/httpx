@@ -116,6 +116,8 @@ class H2Connection(h2.connection.H2Connection):
 class AsyncHTTP2Connection(AsyncConnectionInterface):
     READ_NUM_BYTES = 64 * 1024
     CONFIG = h2.config.H2Configuration(validate_inbound_headers=False)
+    # A queued piece of a response that is smaller than this is joined with the next one.
+    SMALL_DATA_SIZE = 1024
     # How long closing a response may take to tell the server that nobody reads the rest.
     CANCEL_STREAM_TIMEOUT = 1.0
 
@@ -486,7 +488,8 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
         """
         if not self._events.get(stream_id):
             await self._wait_for_data(request, lambda: bool(self._events.get(stream_id)), stream_id)
-        event = self._events[stream_id].pop(0)
+        with self._h2_lock:
+            event = self._events[stream_id].pop(0)
         if isinstance(event, h2.events.StreamReset):
             raise RemoteProtocolError(event)
         return event
@@ -596,8 +599,18 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
                     h2.events.StreamReset,
                 ),
             ):
-                if event.stream_id in self._events:
-                    self._events[event.stream_id].append(event)
+                queue = self._events.get(event.stream_id, [])
+                last = queue[-1] if queue else None
+                if (
+                    isinstance(event, h2.events.DataReceived)
+                    and isinstance(last, h2.events.DataReceived)
+                    and len(last.data) < self.SMALL_DATA_SIZE
+                ):
+                    # Flow control limits only the bytes that wait here, not the number of frames.
+                    last.data += event.data
+                    last.flow_controlled_length += event.flow_controlled_length
+                else:
+                    queue.append(event)
 
             elif isinstance(event, h2.events.ConnectionTerminated):
                 self._connection_terminated = event
