@@ -23,6 +23,7 @@ from .._exceptions import (
     ConnectionNotAvailable,
     LocalProtocolError,
     PoolTimeout,
+    ReadError,
     ReadTimeout,
     RemoteProtocolError,
     TimeoutException,
@@ -488,9 +489,12 @@ class HTTP2Connection(ConnectionInterface):
         Will read more data from the network if required.
         """
         if not self._events.get(stream_id):
-            self._wait_for_data(request, lambda: bool(self._events.get(stream_id)), stream_id)
+            self._wait_for_data(request, lambda: self._events.get(stream_id) != [], stream_id)
         with self._h2_lock:
-            event = self._events[stream_id].pop(0)
+            events = self._events.get(stream_id)
+            if events is None:
+                raise ReadError("The response was closed while it was read")
+            event = events.pop(0)
         if isinstance(event, h2.events.StreamReset):
             raise RemoteProtocolError(event)
         return event
@@ -564,7 +568,7 @@ class HTTP2Connection(ConnectionInterface):
         reader_found = False
         for turn, stream_id in list(self._waiting.items()):
             # A request without a stream ID waits for something else than events, and has to look for itself.
-            has_received = stream_id is None or bool(self._events.get(stream_id))
+            has_received = stream_id is None or self._events.get(stream_id) != []
             if has_received or not reader_found:
                 reader_found = reader_found or not has_received
                 del self._waiting[turn]
@@ -583,7 +587,7 @@ class HTTP2Connection(ConnectionInterface):
                 raise ConnectionNotAvailable()
             raise RemoteProtocolError(self._connection_terminated)
 
-        events = self._read_incoming_data(timeout, has_stream)
+        events = self._read_incoming_data(timeout, stream_id, has_stream)
         for event in events:
             if isinstance(event, h2.events.RemoteSettingsChanged):
                 with Trace("receive_remote_settings", logger, request) as trace:
@@ -645,6 +649,8 @@ class HTTP2Connection(ConnectionInterface):
             events = self._events.pop(stream_id, None)
             if events is None:
                 return
+            if stream_id in self._waiting.values():
+                self._wake_waiting()
             cancelled = self.is_available() and self._cancel_stream(stream_id, events)
         try:
             # If a request is writing at the moment, it sends the new frames as well. (If a thread finishes its write
@@ -710,7 +716,9 @@ class HTTP2Connection(ConnectionInterface):
 
     # Wrappers around network read/write operations...
 
-    def _read_incoming_data(self, timeout: float | None, has_stream: bool) -> list[h2.events.Event]:
+    def _read_incoming_data(
+        self, timeout: float | None, stream_id: int | None, has_stream: bool
+    ) -> list[h2.events.Event]:
         if self._read_exception is not None:
             raise self._read_exception  # pragma: no cover
 
@@ -736,9 +744,12 @@ class HTTP2Connection(ConnectionInterface):
 
             return events
         except Exception as exc:
-            if not has_stream and isinstance(exc, ReadTimeout):
-                # The requests that have a stream may have more time.
-                raise PoolTimeout(exc) from exc
+            if isinstance(exc, ReadTimeout):
+                # A request that has no stream, or none any more, must not fail the others. They may have more time.
+                if not has_stream:
+                    raise PoolTimeout(exc) from exc
+                if stream_id is not None and stream_id not in self._events:
+                    raise exc
 
             # If we get a network error, or data that is not valid HTTP/2, we should:
             #

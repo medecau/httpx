@@ -1043,6 +1043,55 @@ async def test_pool_timeout_includes_the_wait_for_a_connection_that_cannot_be_us
     assert timeouts[-1] is not None and timeouts[-1] < 0.15
 
 
+class PushStream(SlowReadStream):
+    """
+    A stream whose reads wait until the test has put something into the buffer, or until their timeout ends.
+    """
+
+    def __init__(self, buffer: list[bytes]) -> None:
+        super().__init__(buffer)
+        self.written: list[bytes] = []
+
+    async def write(self, buffer: bytes, timeout: float | None = None) -> None:
+        self.written.append(buffer)
+
+    async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+        with anyio.move_on_after(timeout):
+            while not self._buffer:
+                await anyio.sleep(0.01)
+            return self._buffer.pop(0)
+        raise httpcore2.ReadTimeout()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("reads_for_all", [True, False])
+async def test_h2_response_closed_while_another_task_reads_it(reads_for_all: bool) -> None:
+    """
+    The task that reads should notice it, and its timeout must not affect the other requests.
+    """
+    buffer = [hyperframe.frame.SettingsFrame().serialize(), h2_response_headers(1), h2_response_headers(3)]
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    async with httpcore2.AsyncHTTP2Connection(origin, PushStream(buffer)) as conn:
+        async with conn.stream("GET", "https://example.com/") as other:
+            extensions = {"timeout": {"read": 0.05}}
+            async with conn.stream("GET", "https://example.com/", extensions=extensions) as closed:
+
+                async def read() -> None:
+                    with pytest.raises(httpcore2.ReadTimeout if reads_for_all else httpcore2.ReadError):
+                        await closed.aread()
+
+                async with anyio.create_task_group() as task_group:
+                    for start in (read, other.aread) if reads_for_all else (other.aread, read):
+                        task_group.start_soon(start)
+                        await anyio.wait_all_tasks_blocked()
+                    await closed.aclose()
+                    await anyio.sleep(0.1)
+                    data = hyperframe.frame.DataFrame(stream_id=1, data=b"data", flags=["END_STREAM"])
+                    buffer.append(data.serialize())
+        assert other.content == b"data"
+        assert conn.is_idle()
+
+
 @pytest.mark.anyio
 async def test_connection_pool_keeps_idle_connection_of_a_starting_request() -> None:
     """
