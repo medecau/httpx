@@ -38,4 +38,7 @@ DEBUG [2023-01-09 14:44:00] httpcore2.connection - close.started
 DEBUG [2023-01-09 14:44:00] httpcore2.connection - close.complete
 ```
 
+> [!WARNING]
+> At this level, the root logger also shows the output of `hpack`, which encodes the headers of HTTP/2 requests. It contains cookies, API keys and access tokens. To keep them out of the logs, add `logging.getLogger("hpack").setLevel(logging.INFO)`.
+
 The exact formatting of the debug logging may be subject to change across different versions of `httpcore2`. If you need to rely on a particular format it is recommended that you pin installation of the package to a fixed version.

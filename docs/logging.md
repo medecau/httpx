@@ -39,6 +39,9 @@ DEBUG [2024-09-28 17:27:41] httpcore2.connection - close.started
 DEBUG [2024-09-28 17:27:41] httpcore2.connection - close.complete
 ```
 
+> [!WARNING]
+> At this level, the root logger also shows the output of `hpack`, which encodes the headers of HTTP/2 requests. It contains cookies, API keys and access tokens. To keep them out of the logs, add `logging.getLogger("hpack").setLevel(logging.INFO)`.
+
 Logging output includes information from both the high-level `httpx2` logger, and the network-level `httpcore2` loggers, which can be configured separately.
 
 The network-level loggers are named under the `httpcore2` namespace, such as `httpcore2.connection`, `httpcore2.http11`, and `httpcore2.http2`. Configuring the parent `httpcore2` logger captures the output of all of them.
