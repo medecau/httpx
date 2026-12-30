@@ -349,6 +349,7 @@ class TunnelHTTPConnection(ConnectionInterface):
                     )
 
                 self._connected = True
+        self._announce_http2()
         return self._connection.handle_request(request)
 
     def can_handle_request(self, origin: Origin) -> bool:
@@ -371,6 +372,9 @@ class TunnelHTTPConnection(ConnectionInterface):
 
     def is_idle(self) -> bool:
         return self._connection.is_idle()
+
+    def can_multiplex(self) -> bool:
+        return self._connection.can_multiplex()
 
     def is_closed(self) -> bool:
         return self._connection.is_closed()

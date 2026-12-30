@@ -12,6 +12,8 @@ from tests.httpcore2 import concurrency
 
 import httpcore2
 
+from .test_http_proxy import HTTP1ThenHTTP2Backend
+
 
 
 def test_connection_pool_with_keepalive() -> None:
@@ -885,8 +887,19 @@ def test_connection_pool_assigns_released_connection_to_one_queued_request() -> 
     assert CountingPool.assign_passes == 2 * 10
 
 
+# The routes to a server, and what the proxy answers before the server does.
+ROUTES = [
+    (None, []),
+    (httpcore2.Proxy("http://localhost:8080/"), [b"HTTP/1.1 200 OK\r\n\r\n"]),
+    (httpcore2.Proxy("socks5://localhost:8080/"), [b"\x05\x00", b"\x05\x00\x00\x01\xff\x00\x00\x01\x00\x50"]),
+]
 
-def test_connection_pool_multiplexes_idle_http2_connection_within_a_pass() -> None:
+
+@pytest.mark.parametrize("proxy, proxy_answers", ROUTES)
+
+def test_connection_pool_multiplexes_idle_http2_connection_within_a_pass(
+    proxy: httpcore2.Proxy | None, proxy_answers: list[bytes]
+) -> None:
     """
     A burst of requests arriving while a warmed HTTP/2 connection is idle
     must be assigned to it immediately, not serialized behind the first
@@ -912,22 +925,22 @@ def test_connection_pool_multiplexes_idle_http2_connection_within_a_pass() -> No
             hyperframe.frame.DataFrame(stream_id=stream_id, data=b"Hello, world!", flags=["END_STREAM"]).serialize(),
         ]
 
-    network_backend = httpcore2.MockBackend(
+    network_backend = HTTP1ThenHTTP2Backend(
         buffer=[
+            *proxy_answers,
             hyperframe.frame.SettingsFrame().serialize(),
             *response_frames(1),
             *response_frames(3),
             *response_frames(5),
             *response_frames(7),
         ],
-        http2=True,
     )
 
     def fetch(pool: httpcore2.ConnectionPool) -> None:
         response = pool.request("GET", "https://example.com/")
         assert response.status == 200
 
-    with QueueObservingPool(network_backend=network_backend, max_connections=1, http2=True) as pool:
+    with QueueObservingPool(proxy=proxy, network_backend=network_backend, max_connections=1, http2=True) as pool:
         # Warm the connection; it returns to the pool IDLE.
         fetch(pool)
         with concurrency.open_nursery() as nursery:

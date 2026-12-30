@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import contextlib
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from typing import Any
 
 from .._models import (
     URL,
@@ -144,6 +145,20 @@ class AsyncRequestInterface:
 
 
 class AsyncConnectionInterface(AsyncRequestInterface):
+    # A weak reference to a method of the pool that has created the connection.
+    _on_http2: Callable[[], Any] | None = None
+
+    async def _announce_http2(self) -> None:
+        """
+        Tell the pool once if the new connection turned out to use HTTP/2, so
+        that queued requests can share it.
+        """
+        # Another thread may do the same at this moment.
+        reference, self._on_http2 = self._on_http2, None
+        on_http2 = reference and reference()
+        if on_http2 is not None and self.can_multiplex():
+            await on_http2()
+
     async def aclose(self) -> None:
         raise NotImplementedError()  # pragma: no cover
 

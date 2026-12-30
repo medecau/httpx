@@ -294,6 +294,7 @@ class AsyncSocks5Connection(AsyncConnectionInterface):
             elif not self._connection.is_available():  # pragma: no cover
                 raise ConnectionNotAvailable()
 
+        await self._announce_http2()
         return await self._connection.handle_async_request(request)
 
     async def _connect_to_proxy(self, request: Request, timeout: float | None) -> AsyncNetworkStream:
@@ -350,6 +351,9 @@ class AsyncSocks5Connection(AsyncConnectionInterface):
         if self._connection is None:  # pragma: no cover
             return self._connect_failed
         return self._connection.is_idle()
+
+    def can_multiplex(self) -> bool:
+        return self._connection is not None and self._connection.can_multiplex()
 
     def is_closed(self) -> bool:
         # See `AsyncHTTPConnection.is_closed()`.

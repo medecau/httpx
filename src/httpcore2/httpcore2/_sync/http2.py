@@ -146,7 +146,8 @@ class HTTP2Connection(ConnectionInterface):
         self._h2_state.remote_settings = RemoteSettings(client=False)
         self._h2_state.encoder = CheckedEncoder()
         self._state = HTTPConnectionState.IDLE
-        self._expire_at: float | None = None
+        # The request that opened the connection may be cancelled before it uses it.
+        self._expire_at: float | None = None if keepalive_expiry is None else time.monotonic() + keepalive_expiry
         self._request_count = 0
         self._init_lock = Lock()
         self._write_lock = Lock()

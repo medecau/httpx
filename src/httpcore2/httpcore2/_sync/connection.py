@@ -98,6 +98,7 @@ class HTTPConnection(ConnectionInterface):
                 self._connect_failed = True
                 raise exc
 
+        self._announce_http2()
         return self._connection.handle_request(request)
 
     def _connect(self, request: Request, started: float) -> NetworkStream:

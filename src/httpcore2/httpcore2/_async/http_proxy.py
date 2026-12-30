@@ -349,6 +349,7 @@ class AsyncTunnelHTTPConnection(AsyncConnectionInterface):
                     )
 
                 self._connected = True
+        await self._announce_http2()
         return await self._connection.handle_async_request(request)
 
     def can_handle_request(self, origin: Origin) -> bool:
@@ -371,6 +372,9 @@ class AsyncTunnelHTTPConnection(AsyncConnectionInterface):
 
     def is_idle(self) -> bool:
         return self._connection.is_idle()
+
+    def can_multiplex(self) -> bool:
+        return self._connection.can_multiplex()
 
     def is_closed(self) -> bool:
         return self._connection.is_closed()

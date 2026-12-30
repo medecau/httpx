@@ -294,6 +294,7 @@ class Socks5Connection(ConnectionInterface):
             elif not self._connection.is_available():  # pragma: no cover
                 raise ConnectionNotAvailable()
 
+        self._announce_http2()
         return self._connection.handle_request(request)
 
     def _connect_to_proxy(self, request: Request, timeout: float | None) -> NetworkStream:
@@ -350,6 +351,9 @@ class Socks5Connection(ConnectionInterface):
         if self._connection is None:  # pragma: no cover
             return self._connect_failed
         return self._connection.is_idle()
+
+    def can_multiplex(self) -> bool:
+        return self._connection is not None and self._connection.can_multiplex()
 
     def is_closed(self) -> bool:
         # See `HTTPConnection.is_closed()`.

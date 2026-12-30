@@ -19,6 +19,9 @@ from httpcore2._async import http2
 from httpcore2._async.connection_pool import AsyncPoolRequest
 from httpcore2._synchronization import AsyncEvent
 
+from ._async.test_connection_pool import ROUTES
+from ._async.test_http_proxy import HTTP1ThenHTTP2Backend
+
 
 @pytest.fixture(params=["asyncio", "trio"])
 def anyio_backend(request: pytest.FixtureRequest) -> str | tuple[str, dict[str, MockClock]]:
@@ -232,6 +235,42 @@ async def test_connection_pool_task_cancellation_during_response_close() -> None
         with pytest.raises(asyncio.CancelledError):
             await closing
         assert (await waiting).content == b"OK"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("anyio_backend", ["asyncio"])
+async def test_connection_pool_task_cancellation_before_a_new_http2_connection_is_used() -> None:
+    """
+    `Task.cancel()` may end a request while the pool closes other connections for it. Its own connection, which no
+    request has used, has to expire then like any other.
+    """
+
+    class Stream(httpcore2.AsyncMockStream):
+        async def aclose(self) -> None:
+            if requests:
+                requests.pop().cancel()
+            await asyncio.sleep(0)
+
+    class SlowConnectBackend(httpcore2.AsyncMockBackend):
+        async def connect_tcp(self, *args: Any, **kwargs: Any) -> httpcore2.AsyncNetworkStream:
+            await anyio.sleep(0.05)
+            return Stream([hyperframe.frame.SettingsFrame().serialize(), h2_response_headers(1) + end], http2=True)
+
+    end = hyperframe.frame.DataFrame(stream_id=1, data=b"", flags=["END_STREAM"]).serialize()
+    requests: list[asyncio.Task[Any]] = []
+    network_backend = SlowConnectBackend([])
+    async with httpcore2.AsyncConnectionPool(
+        network_backend=network_backend, http2=True, keepalive_expiry=0.01
+    ) as pool:
+        await pool.request("GET", "https://a.example.com/")
+        # The first connection expires while this one is established.
+        request = asyncio.create_task(pool.request("GET", "https://b.example.com/"))
+        requests.append(request)
+        with pytest.raises(asyncio.CancelledError):
+            await request
+        assert [connection.is_idle() for connection in pool.connections] == [True]
+        await anyio.sleep(0.02)
+        assert [connection.has_expired() for connection in pool.connections] == [True]
 
 
 @pytest.mark.anyio
@@ -1351,6 +1390,39 @@ async def test_h2_reset_of_an_upload_that_waits() -> None:
                 buffer.append(end[0])
         assert response.content == b""
         assert conn.is_idle()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("proxy, proxy_answers", ROUTES)
+async def test_connection_pool_queued_requests_share_a_new_http2_connection(
+    proxy: httpcore2.Proxy | None, proxy_answers: list[bytes]
+) -> None:
+    """
+    If the first request in the queue of a full pool gets a new connection, and this turns out to use HTTP/2, the other
+    requests to the same host should not have to wait until the first one ends.
+    """
+    settings = hyperframe.frame.SettingsFrame().serialize()
+    buffer = [*proxy_answers, settings, h2_response_headers(1), h2_response_headers(3)]
+    pool = httpcore2.AsyncConnectionPool(
+        http2=True, proxy=proxy, max_connections=1, network_backend=HTTP1ThenHTTP2Backend(buffer)
+    )
+    opened: list[int] = []
+    both_opened = anyio.Event()
+
+    async def fetch() -> None:
+        async with pool.stream("GET", "https://example.com/") as response:
+            opened.append(response.status)
+            if len(opened) == 2:
+                both_opened.set()
+            await both_opened.wait()
+
+    with anyio.fail_after(5):
+        async with pool, anyio.create_task_group() as task_group:
+            async with pool.stream("GET", "https://other.example.com/"):
+                task_group.start_soon(fetch)
+                task_group.start_soon(fetch)
+                await anyio.wait_all_tasks_blocked()
+    assert opened == [200, 200]
 
 
 @pytest.mark.anyio

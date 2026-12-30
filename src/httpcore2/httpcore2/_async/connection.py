@@ -98,6 +98,7 @@ class AsyncHTTPConnection(AsyncConnectionInterface):
                 self._connect_failed = True
                 raise exc
 
+        await self._announce_http2()
         return await self._connection.handle_async_request(request)
 
     async def _connect(self, request: Request, started: float) -> AsyncNetworkStream:

@@ -5,6 +5,7 @@ import ssl
 import sys
 import time
 import types
+import weakref
 from collections.abc import Iterable, Iterator
 from typing import Self
 
@@ -377,7 +378,7 @@ class ConnectionPool(RequestInterface):
                     break
             else:
                 if new_connection_budget > 0:
-                    connection = self.create_connection(origin)
+                    connection = self._new_connection(origin)
                     self._connections.append(connection)
                     pool_request.assign_to_connection(connection)
                     new_connection_budget -= 1
@@ -387,12 +388,23 @@ class ConnectionPool(RequestInterface):
                         del available_connections[idx]
                         self._connections.remove(connection)
                         closing_connections.append(connection)
-                        connection = self.create_connection(origin)
+                        connection = self._new_connection(origin)
                         self._connections.append(connection)
                         pool_request.assign_to_connection(connection)
                         break
 
         return closing_connections
+
+    def _new_connection(self, origin: Origin) -> ConnectionInterface:
+        connection = self.create_connection(origin)
+        connection._on_http2 = weakref.WeakMethod(self._connection_uses_http2)
+        return connection
+
+    def _connection_uses_http2(self) -> None:
+        # Requests may have been queued while the connection was established.
+        with self._optional_thread_lock:
+            closing = self._assign_requests_to_connections()
+        self._close_connections(closing)
 
     def _close_connections(self, closing: list[ConnectionInterface]) -> None:
         # Close connections which have been removed from the pool.
