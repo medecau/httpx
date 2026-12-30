@@ -16,7 +16,7 @@ import h2.settings
 import hpack
 
 from .._backends.base import NetworkStream
-from .._exceptions import ConnectionNotAvailable, LocalProtocolError, RemoteProtocolError, TimeoutException
+from .._exceptions import ConnectionNotAvailable, LocalProtocolError, RemoteProtocolError, TimeoutException, WriteError
 from .._models import Origin, Request, Response
 from .._synchronization import Lock, Semaphore, ShieldCancellation, ThreadLock
 from .._trace import Trace
@@ -547,7 +547,7 @@ class HTTP2Connection(ConnectionInterface):
 
             try:
                 self._network_stream.write(data_to_send, timeout)
-            except Exception as exc:  # pragma: no cover
+            except BaseException as exc:
                 # If we get a network error we should:
                 #
                 # 1. Save the exception and just raise it immediately on any future write.
@@ -556,7 +556,10 @@ class HTTP2Connection(ConnectionInterface):
                 #    sequential timeouts.)
                 # 2. Mark the connection as errored, so that we don't accept any other
                 #    incoming requests.
-                self._write_exception = exc
+                #
+                # A cancellation counts too: nobody knows how much was sent, and `data_to_send` may hold frames of
+                # other requests, which must not go on as if the server had them.
+                self._write_exception = exc if isinstance(exc, Exception) else WriteError("Cancelled during a write")
                 self._connection_error = True
                 raise exc
 

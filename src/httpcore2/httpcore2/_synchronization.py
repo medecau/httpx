@@ -72,10 +72,22 @@ class AsyncLock:
         if not self._backend:
             self.setup()
 
+        # A cancellation may have arrived together with the lock. Raise it here, and not at the next `await`, which may
+        # be a write that loses data already taken out of a buffer.
         if self._backend == "trio":
             await self._trio_lock.acquire()
+            try:
+                await trio.lowlevel.checkpoint_if_cancelled()
+            except BaseException:
+                self._trio_lock.release()
+                raise
         elif self._backend == "asyncio":
             await self._anyio_lock.acquire()
+            try:
+                await anyio.lowlevel.checkpoint_if_cancelled()
+            except BaseException:
+                self._anyio_lock.release()
+                raise
 
         return self
 

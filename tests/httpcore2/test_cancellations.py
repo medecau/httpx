@@ -1,9 +1,13 @@
 import asyncio
 from collections.abc import Iterable
+from functools import partial
 from typing import Any
 from unittest.mock import patch
 
 import anyio
+import h2.config
+import h2.connection
+import h2.events
 import hpack
 import hyperframe.frame
 import pytest
@@ -463,12 +467,10 @@ async def test_h2_timeout_during_handshake() -> None:
 @pytest.mark.anyio
 async def test_h2_timeout_during_request() -> None:
     """
-    An async timeout on an HTTP/2 during a request
-    should leave the connection in a neatly idle state.
+    An async timeout on an HTTP/2 connection while it is writing should close the connection
+    once no other request uses it.
 
-    The connection is not closed because it is multiplexed,
-    and a timeout on one request does not require the entire
-    connection be closed.
+    Nobody knows how much of the data was sent, so nothing else may be written.
     """
     origin = httpcore2.Origin(b"http", b"example.com", 80)
     stream = HandshakeThenSlowWriteStream()
@@ -476,8 +478,7 @@ async def test_h2_timeout_during_request() -> None:
         with anyio.move_on_after(0.01):
             await conn.request("GET", "http://example.com")
 
-        assert not conn.is_closed()
-        assert conn.is_idle()
+        assert conn.is_closed()
 
 
 class SteppedHTTP2Stream(httpcore2.AsyncMockStream):
@@ -510,6 +511,72 @@ class SteppedHTTP2Stream(httpcore2.AsyncMockStream):
         await anyio.lowlevel.checkpoint_if_cancelled()
         await self.writable.wait()
         self.written += buffer
+
+
+@pytest.mark.anyio
+async def test_h2_cancellation_during_write_fails_other_requests() -> None:
+    """
+    A cancelled write may have lost frames of other requests. They should fail, and not wait for an answer.
+    """
+    stream = SteppedHTTP2Stream()
+    async with httpcore2.AsyncHTTP2Connection(httpcore2.Origin(b"https", b"example.com", 443), stream) as conn:
+        await conn.request("GET", "https://example.com/")
+        stream.writable = anyio.Event()
+        with anyio.fail_after(2):
+            async with anyio.create_task_group() as task_group:
+                scope = anyio.CancelScope()
+
+                async def cancelled() -> None:
+                    with scope:
+                        await conn.request("GET", "https://example.com/")
+
+                async def waiting() -> None:
+                    with pytest.raises(httpcore2.WriteError):
+                        await conn.request("GET", "https://example.com/")
+
+                task_group.start_soon(cancelled)
+                await anyio.wait_all_tasks_blocked()
+                task_group.start_soon(waiting)
+                await anyio.wait_all_tasks_blocked()
+                scope.cancel()
+                await anyio.wait_all_tasks_blocked()
+                stream.writable.set()
+        assert conn.is_closed()
+
+
+@pytest.mark.anyio
+async def test_h2_cancellation_while_waiting_to_write_keeps_connection() -> None:
+    """
+    A cancellation that arrives together with the write lock should not lose data. The connection stays usable.
+    """
+    stream = SteppedHTTP2Stream()
+    scope = anyio.CancelScope()
+
+    async def trace(name: str, info: dict[str, Any]) -> None:
+        if name == "http2.send_request_headers.complete":  # The lock has just been handed over.
+            scope.cancel()
+
+    async with httpcore2.AsyncHTTP2Connection(httpcore2.Origin(b"https", b"example.com", 443), stream) as conn:
+        await conn.request("GET", "https://example.com/")
+        stream.writable = anyio.Event()
+        with anyio.fail_after(2):
+            async with anyio.create_task_group() as task_group:
+                task_group.start_soon(partial(conn.request, "GET", "https://example.com/", extensions={"trace": trace}))
+                await anyio.wait_all_tasks_blocked()
+
+                async def cancelled() -> None:
+                    with scope:
+                        await conn.request("GET", "https://example.com/")
+
+                task_group.start_soon(cancelled)
+                await anyio.wait_all_tasks_blocked()
+                stream.writable.set()
+        assert scope.cancelled_caught
+        await conn.request("GET", "https://example.com/")
+
+    server = h2.connection.H2Connection(h2.config.H2Configuration(client_side=False))
+    events = server.receive_data(stream.written)
+    assert [event.stream_id for event in events if isinstance(event, h2.events.RequestReceived)] == [1, 3, 5, 7]
 
 
 @pytest.mark.anyio
