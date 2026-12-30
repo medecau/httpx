@@ -501,7 +501,6 @@ class HTTP2Connection(ConnectionInterface):
             if turn is None:
                 try:
                     self._receive_events(request, timeout, stream_id, has_stream=permit_deadline is None)
-                    self._read_count += 1
                 finally:
                     with self._h2_lock:
                         self._reading = False
@@ -559,7 +558,9 @@ class HTTP2Connection(ConnectionInterface):
                 with Trace("receive_remote_settings", logger, request) as trace:
                     trace.return_value = event
 
-            elif isinstance(
+    def _store_events(self, events: list[h2.events.Event]) -> None:
+        for event in events:
+            if isinstance(
                 event,
                 (
                     h2.events.ResponseReceived,
@@ -568,11 +569,8 @@ class HTTP2Connection(ConnectionInterface):
                     h2.events.StreamReset,
                 ),
             ):
-                with self._h2_lock:
-                    if event.stream_id in self._events:
-                        self._events[event.stream_id].append(event)
-                    else:
-                        self._acknowledge_unread_data([event], event.stream_id)
+                if event.stream_id in self._events:
+                    self._events[event.stream_id].append(event)
 
             elif isinstance(event, h2.events.ConnectionTerminated):
                 self._connection_terminated = event
@@ -633,13 +631,10 @@ class HTTP2Connection(ConnectionInterface):
         unfinished = stream is not None and stream.open
         if unfinished:
             self._h2_state.reset_stream(stream_id, h2.errors.ErrorCodes.CANCEL)
-        return self._acknowledge_unread_data(unread, stream_id) or unfinished
-
-    def _acknowledge_unread_data(self, events: list[Any], stream_id: int) -> bool:
-        lengths = [event.flow_controlled_length for event in events if isinstance(event, h2.events.DataReceived)]
+        lengths = [event.flow_controlled_length for event in unread if isinstance(event, h2.events.DataReceived)]
         for length in lengths:
             self._h2_state.acknowledge_received_data(length, stream_id)
-        return bool(lengths)
+        return unfinished or bool(lengths)
 
     def _release_stream(self) -> None:
         with self._state_lock:
@@ -679,14 +674,31 @@ class HTTP2Connection(ConnectionInterface):
 
         try:
             data = self._network_stream.read(self.READ_NUM_BYTES, timeout)
+            self._read_count += 1
             if data == b"":
                 raise RemoteProtocolError("Server disconnected")
+
+            # Apply settings and stream admission limits atomically.
+            with ShieldCancellation():
+                with self._state_lock:
+                    try:
+                        with self._h2_lock:
+                            events: list[h2.events.Event] = self._h2_state.receive_data(data)
+                            self._store_events(events)
+                    except h2.exceptions.ProtocolError as exc:
+                        raise RemoteProtocolError(exc) from exc
+                    for event in events:
+                        if isinstance(event, h2.events.RemoteSettingsChanged):
+                            self._receive_remote_settings_change(event)
+                            self._settings_received = True
+
+            return events
         except Exception as exc:
             if not has_stream and isinstance(exc, ReadTimeout):
                 # The requests that have a stream may have more time.
                 raise PoolTimeout(exc) from exc
 
-            # If we get a network error we should:
+            # If we get a network error, or data that is not valid HTTP/2, we should:
             #
             # 1. Save the exception and just raise it immediately on any future reads.
             #    (For example, this means that a single read timeout or disconnect will
@@ -697,18 +709,6 @@ class HTTP2Connection(ConnectionInterface):
             self._read_exception = exc
             self._connection_error = True
             raise exc
-
-        # Apply settings and stream admission limits atomically.
-        with ShieldCancellation():
-            with self._state_lock:
-                with self._h2_lock:
-                    events: list[h2.events.Event] = self._h2_state.receive_data(data)
-                for event in events:
-                    if isinstance(event, h2.events.RemoteSettingsChanged):
-                        self._receive_remote_settings_change(event)
-                        self._settings_received = True
-
-        return events
 
     def _write_outgoing_data(self, request: Request) -> None:
         timeouts = request.extensions.get("timeout", {})

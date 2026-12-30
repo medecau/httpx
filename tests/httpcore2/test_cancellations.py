@@ -853,6 +853,57 @@ async def test_h2_read_timeout_while_another_request_reads() -> None:
 
 
 @pytest.mark.anyio
+async def test_h2_invalid_frame_fails_all_requests() -> None:
+    """
+    If the server sends an invalid frame, all requests should fail at once, not only the one that read it.
+    """
+    data_without_stream = b"\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+    buffer = [hyperframe.frame.SettingsFrame().serialize(), h2_response_headers(1), h2_response_headers(3)]
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    async with httpcore2.AsyncHTTP2Connection(origin, SlowReadStream(buffer)) as conn:
+
+        async def read(response: httpcore2.Response) -> None:
+            with pytest.raises(httpcore2.RemoteProtocolError):
+                await response.aread()
+
+        async with conn.stream("GET", "https://example.com/") as first:
+            async with conn.stream("GET", "https://example.com/") as second:
+                buffer.append(data_without_stream)
+                with anyio.fail_after(2):
+                    async with anyio.create_task_group() as task_group:
+                        task_group.start_soon(read, first)
+                        task_group.start_soon(read, second)
+        assert conn.is_closed()
+
+
+@pytest.mark.anyio
+async def test_h2_cancellation_in_trace_callback_keeps_events_of_other_requests() -> None:
+    """
+    A request that is cancelled in its trace callback has read data for another one, which should still receive it.
+    """
+    settings = hyperframe.frame.SettingsFrame().serialize()
+    data = hyperframe.frame.DataFrame(stream_id=3, data=b"data", flags=["END_STREAM"]).serialize()
+    buffer = [settings, h2_response_headers(1), h2_response_headers(3)]
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    scope = anyio.CancelScope()
+
+    async def trace(name: str, info: dict[str, Any]) -> None:
+        if name == "http2.receive_remote_settings.started" and not buffer:
+            scope.cancel()
+            await anyio.lowlevel.checkpoint()
+
+    async with httpcore2.AsyncHTTP2Connection(origin, SlowReadStream(buffer)) as conn:
+        async with conn.stream("GET", "https://example.com/", extensions={"trace": trace}) as first:
+            async with conn.stream("GET", "https://example.com/") as second:
+                buffer.append(settings + data)
+                with scope:
+                    await first.aread()
+                assert scope.cancelled_caught
+                with anyio.fail_after(2):
+                    assert await second.aread() == b"data"
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("anyio_backend", ["asyncio"])  # On trio, the tests do not use the real clock.
 async def test_h2_read_timeout_after_another_request_stops_reading() -> None:
     """
