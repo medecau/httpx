@@ -480,6 +480,129 @@ async def test_h2_timeout_during_request() -> None:
         assert conn.is_idle()
 
 
+class SteppedHTTP2Stream(httpcore2.AsyncMockStream):
+    """
+    Allows two streams at a time, answers each request, and starts every write at a cancellation point,
+    as the real streams do. Writes wait while `writable` is not set.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(
+            [
+                hyperframe.frame.SettingsFrame(
+                    settings={hyperframe.frame.SettingsFrame.MAX_CONCURRENT_STREAMS: 2}
+                ).serialize(),
+                *[
+                    hyperframe.frame.HeadersFrame(
+                        stream_id=stream_id,
+                        data=hpack.Encoder().encode([(b":status", b"200")]),
+                        flags=["END_HEADERS", "END_STREAM"],
+                    ).serialize()
+                    for stream_id in (1, 3, 5, 7)
+                ],
+            ]
+        )
+        self.written = b""
+        self.writable = anyio.Event()
+        self.writable.set()
+
+    async def write(self, buffer: bytes, timeout: float | None = None) -> None:
+        await anyio.lowlevel.checkpoint_if_cancelled()
+        await self.writable.wait()
+        self.written += buffer
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("failure", [httpcore2.ReadError, httpcore2.ReadTimeout])
+async def test_h2_request_waiting_for_stream_of_failed_connection(failure: type[Exception]) -> None:
+    """
+    A request that waits for a free stream on a connection that fails should be sent on a new connection.
+    After a timeout it should fail as well. Otherwise, the waiting requests time out one after another.
+    """
+    connected = 0
+
+    class Stream(SteppedHTTP2Stream):
+        async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+            if connected == 1:
+                await anyio.wait_all_tasks_blocked()
+                raise failure()
+            return await super().read(max_bytes, timeout)
+
+    class Backend(httpcore2.AsyncMockBackend):
+        async def connect_tcp(self, *args: Any, **kwargs: Any) -> httpcore2.AsyncNetworkStream:
+            nonlocal connected
+            connected += 1
+            return Stream()
+
+    results: list[Any] = []
+
+    async def fetch(pool: httpcore2.AsyncConnectionPool) -> None:
+        try:
+            results.append((await pool.request("GET", "http://example.com/")).status)
+        except failure as exc:
+            results.append(type(exc))
+
+    async with httpcore2.AsyncConnectionPool(network_backend=Backend([]), http1=False, http2=True) as pool:
+        async with anyio.create_task_group() as task_group:
+            for _ in range(3):
+                task_group.start_soon(fetch, pool)
+    assert results == ([failure, 200, 200] if failure is httpcore2.ReadError else [failure] * 3)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("anyio_backend", ["asyncio"])
+async def test_h2_task_cancellation_of_waiting_request_while_closing() -> None:
+    """
+    `Task.cancel()` of a waiting request while its connection is being closed should not keep the next one waiting.
+    """
+    closing = anyio.Event()
+
+    class FailedStream(httpcore2.AsyncMockStream):
+        async def aclose(self) -> None:
+            await closing.wait()
+
+    conn = httpcore2.AsyncHTTP2Connection(httpcore2.Origin(b"https", b"example.com", 443), FailedStream([]))
+    requests = [asyncio.create_task(conn.request("GET", "https://example.com/")) for _ in range(3)]
+    await anyio.wait_all_tasks_blocked()
+    requests[1].cancel()
+    await anyio.wait_all_tasks_blocked()
+    closing.set()
+    with anyio.fail_after(2):
+        with pytest.raises(httpcore2.RemoteProtocolError):
+            await requests[0]
+        for request in requests[1:]:
+            with pytest.raises(httpcore2.ConnectionNotAvailable):
+                await request
+
+
+@pytest.mark.anyio
+async def test_h2_request_waiting_for_cancelled_handshake() -> None:
+    """
+    A request that waits while another one opens the connection should be sent on a new connection
+    if that one is cancelled.
+    """
+    streams: list[httpcore2.AsyncNetworkStream] = [SlowWriteStream(), SteppedHTTP2Stream()]
+
+    class Backend(httpcore2.AsyncMockBackend):
+        async def connect_tcp(self, *args: Any, **kwargs: Any) -> httpcore2.AsyncNetworkStream:
+            return streams.pop(0)
+
+    async with httpcore2.AsyncConnectionPool(network_backend=Backend([]), http1=False, http2=True) as pool:
+        async with anyio.create_task_group() as task_group:
+            scope = anyio.CancelScope()
+
+            async def cancelled() -> None:
+                with scope:
+                    await pool.request("GET", "http://example.com/")
+
+            task_group.start_soon(cancelled)
+            await anyio.wait_all_tasks_blocked()
+            task_group.start_soon(pool.request, "GET", "http://example.com/")
+            await anyio.wait_all_tasks_blocked()
+            scope.cancel()
+        assert streams == []
+
+
 @pytest.mark.anyio
 async def test_h2_timeout_during_response() -> None:
     """

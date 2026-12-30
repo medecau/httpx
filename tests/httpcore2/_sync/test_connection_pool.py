@@ -1016,3 +1016,18 @@ def test_connection_of_a_waiting_request_stays_in_the_pool() -> None:
         assert results == [None, 200]
         info = [repr(c) for c in pool.connections]
         assert info == ["<HTTPConnection ['https://example.com:443', HTTP/2, IDLE, Request Count: 1]>"]
+
+
+
+def test_failed_http2_connection_frees_its_slot() -> None:
+    """
+    An HTTP/2 connection that failed cannot be used again, so it should not hold a slot of the pool.
+    """
+    network_backend = httpcore2.MockBackend([hyperframe.frame.SettingsFrame().serialize()], http2=True)
+    with httpcore2.ConnectionPool(
+        network_backend=network_backend, http2=True, max_connections=1, max_keepalive_connections=1
+    ) as pool:
+        for host in ("a", "b"):
+            with pytest.raises(httpcore2.RemoteProtocolError):
+                pool.request("GET", f"https://{host}.example.com/", extensions={"timeout": {"pool": 0.1}})
+            assert pool.connections == []

@@ -16,7 +16,7 @@ import h2.settings
 import hpack
 
 from .._backends.base import AsyncNetworkStream
-from .._exceptions import ConnectionNotAvailable, LocalProtocolError, RemoteProtocolError
+from .._exceptions import ConnectionNotAvailable, LocalProtocolError, RemoteProtocolError, TimeoutException
 from .._models import Origin, Request, Response
 from .._synchronization import AsyncLock, AsyncSemaphore, AsyncShieldCancellation, AsyncThreadLock
 from .._trace import Trace
@@ -128,6 +128,9 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
                 raise ConnectionNotAvailable()
 
         async with self._init_lock:
+            if self.is_closed():
+                # The request that opened the connection failed or was cancelled.
+                raise ConnectionNotAvailable()
             if not self._sent_connection_init:
                 try:
                     sci_kwargs = {"request": request}
@@ -162,6 +165,14 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
                     if not self._max_streams_deficit:
                         break
                     self._max_streams_deficit -= 1
+
+        if not self.is_available():
+            # The connection failed while this request waited. Nothing of it was sent, so it can use another
+            # connection, except after a timeout: the waiting requests would go through it again, one by one.
+            await self._max_streams_semaphore.release()
+            self._request_count -= 1
+            failure = self._read_exception or self._write_exception
+            raise failure if isinstance(failure, TimeoutException) else ConnectionNotAvailable()
 
         headers_exc: Exception | None = None
         try:
@@ -462,16 +473,21 @@ class AsyncHTTP2Connection(AsyncConnectionInterface):
                 else:
                     await self._max_streams_semaphore.release()
                 del self._events[stream_id]
-            if self._connection_terminated and not self._events:
-                await self.aclose()
+
+            closing = not self._events and not self.is_available()
+            if closing:
+                # The connection was terminated, failed, or has no stream IDs left. Close it after leaving the lock:
+                # `Task.cancel()` could stop a request that waits for the lock, and its stream permit would be lost.
+                self._state = HTTPConnectionState.CLOSED
 
             elif self._state == HTTPConnectionState.ACTIVE and not self._events:
                 self._state = HTTPConnectionState.IDLE
                 if self._keepalive_expiry is not None:
                     now = time.monotonic()
                     self._expire_at = now + self._keepalive_expiry
-                if self._used_all_stream_ids:  # pragma: no cover
-                    await self.aclose()
+
+        if closing:
+            await self.aclose()
 
     async def aclose(self) -> None:
         # Note that this method unilaterally closes the connection, and does

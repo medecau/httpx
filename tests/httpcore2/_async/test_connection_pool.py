@@ -1016,3 +1016,18 @@ async def test_connection_of_a_waiting_request_stays_in_the_pool() -> None:
         assert results == [None, 200]
         info = [repr(c) for c in pool.connections]
         assert info == ["<AsyncHTTPConnection ['https://example.com:443', HTTP/2, IDLE, Request Count: 1]>"]
+
+
+@pytest.mark.anyio
+async def test_failed_http2_connection_frees_its_slot() -> None:
+    """
+    An HTTP/2 connection that failed cannot be used again, so it should not hold a slot of the pool.
+    """
+    network_backend = httpcore2.AsyncMockBackend([hyperframe.frame.SettingsFrame().serialize()], http2=True)
+    async with httpcore2.AsyncConnectionPool(
+        network_backend=network_backend, http2=True, max_connections=1, max_keepalive_connections=1
+    ) as pool:
+        for host in ("a", "b"):
+            with pytest.raises(httpcore2.RemoteProtocolError):
+                await pool.request("GET", f"https://{host}.example.com/", extensions={"timeout": {"pool": 0.1}})
+            assert pool.connections == []
