@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from typing import Any
 
 import h2.errors
@@ -331,7 +332,7 @@ class SlowServerStream(httpcore2.MockStream):
 
     def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
         while len(self._buffer) == 1 and self.headers_frames_received < 2:
-            concurrency.sleep(0)
+            concurrency.sleep(0)  # pragma: no cover
         concurrency.sleep(0)
         return super().read(max_bytes, timeout)
 
@@ -389,6 +390,14 @@ def test_http2_connection_with_concurrent_uploads() -> None:
             nursery.start_soon(upload)
 
 
+def h2_response(stream_id: int) -> bytes:
+    return hyperframe.frame.HeadersFrame(
+        stream_id=stream_id,
+        data=hpack.Encoder().encode([(b":status", b"200")]),
+        flags=["END_HEADERS", "END_STREAM"],
+    ).serialize()
+
+
 class OneAnswerStream(SlowServerStream):
     """
     Answers the last of three requests, and the other two only after the client has delivered that answer.
@@ -398,7 +407,7 @@ class OneAnswerStream(SlowServerStream):
 
     def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
         while len(self._buffer) == 2 and self.headers_frames_received < 4:
-            concurrency.sleep(0)
+            concurrency.sleep(0)  # pragma: no cover
         if len(self._buffer) == 2:
             concurrency.sleep(0.05)  # By now, all requests wait.
         attempts = 0
@@ -415,15 +424,8 @@ def test_http2_answer_is_not_held_back() -> None:
     An answer that has arrived is delivered at once, even if other requests have waited longer for theirs.
     """
 
-    def answer(stream_id: int) -> bytes:
-        return hyperframe.frame.HeadersFrame(
-            stream_id=stream_id,
-            data=hpack.Encoder().encode([(b":status", b"200")]),
-            flags=["END_HEADERS", "END_STREAM"],
-        ).serialize()
-
     settings = hyperframe.frame.SettingsFrame().serialize()
-    stream = OneAnswerStream([settings + answer(1), answer(7), answer(3) + answer(5)])
+    stream = OneAnswerStream([settings + h2_response(1), h2_response(7), h2_response(3) + h2_response(5)])
     origin = httpcore2.Origin(b"https", b"example.com", 443)
     with httpcore2.HTTP2Connection(origin=origin, stream=stream) as conn:
         conn.request("GET", "https://example.com/")
@@ -438,6 +440,71 @@ def test_http2_answer_is_not_held_back() -> None:
                 nursery.start_soon(fetch)
 
     assert stream.headers_frames_received == 4
+
+
+
+def test_http2_upload_that_depends_on_another_request() -> None:
+    """
+    Only one stream is allowed until the server's limit is known. The body of the first request may wait for a
+    second one, so the second one has to read the limit itself.
+    """
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    settings = hyperframe.frame.SettingsFrame().serialize()
+    # The settings may arrive in pieces.
+    stream = httpcore2.MockStream([settings[:5], settings[5:], h2_response(3), h2_response(1)])
+    with httpcore2.HTTP2Connection(origin=origin, stream=stream) as conn:
+
+        def body() -> Iterator[bytes]:
+            response = conn.request("GET", "https://example.com/", extensions={"timeout": {"pool": 1, "read": 1}})
+            yield str(response.status).encode()
+
+        response = conn.request("POST", "https://example.com/", content=body())
+        assert response.status == 200
+
+
+
+def test_http2_pool_timeout_before_the_stream_limit_is_known() -> None:
+    """
+    A request that gives up waiting for a stream does not fail the request that has one.
+    """
+
+    class SilentStream(httpcore2.MockStream):
+        def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+            if not buffer:
+                raise httpcore2.ReadTimeout()
+            return super().read(max_bytes, timeout)
+
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    buffer: list[bytes] = []
+    with httpcore2.HTTP2Connection(origin=origin, stream=SilentStream(buffer)) as conn:
+
+        def body() -> Iterator[bytes]:
+            with pytest.raises(httpcore2.PoolTimeout):
+                conn.request("GET", "https://example.com/", extensions={"timeout": {"pool": 0.01}})
+            buffer.extend([hyperframe.frame.SettingsFrame().serialize(), h2_response(1)])
+            yield b"data"
+
+        response = conn.request("POST", "https://example.com/", content=body())
+        assert response.status == 200
+        assert conn.is_available()
+
+
+
+def test_http2_pool_timeout_at_the_stream_limit() -> None:
+    """
+    A request does not wait longer than its pool timeout for a stream. A free stream does not need any time.
+    """
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    settings = hyperframe.frame.SettingsFrame(
+        settings={hyperframe.frame.SettingsFrame.MAX_CONCURRENT_STREAMS: 1}
+    ).serialize()
+    stream = httpcore2.MockStream([settings, h2_response(1), h2_response(3)])
+    with httpcore2.HTTP2Connection(origin=origin, stream=stream) as conn:
+        with conn.stream("GET", "https://example.com/"):
+            with pytest.raises(httpcore2.PoolTimeout):
+                conn.request("GET", "https://example.com/", extensions={"timeout": {"pool": 0.01}})
+        response = conn.request("GET", "https://example.com/", extensions={"timeout": {"pool": 0}})
+        assert response.status == 200
 
 
 

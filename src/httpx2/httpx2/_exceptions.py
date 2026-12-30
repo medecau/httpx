@@ -168,7 +168,7 @@ class WriteTimeout(TimeoutException):
 
 class PoolTimeout(TimeoutException):
     """
-    Timed out waiting to acquire a connection from the pool.
+    Timed out waiting to acquire a connection from the pool, or a stream on an HTTP/2 connection.
     """
 
 

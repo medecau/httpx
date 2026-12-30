@@ -1,6 +1,6 @@
 import asyncio
 import contextlib
-from collections.abc import Iterable
+from collections.abc import AsyncIterator, Iterable
 from functools import partial
 from typing import Any
 from unittest.mock import patch
@@ -581,8 +581,11 @@ async def test_h2_cancellation_while_waiting_to_write_keeps_connection() -> None
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("failure", [httpcore2.ReadError, httpcore2.ReadTimeout])
-async def test_h2_request_waiting_for_stream_of_failed_connection(failure: type[Exception]) -> None:
+@pytest.mark.parametrize(
+    "failure, limit_known",
+    [(httpcore2.ReadError, True), (httpcore2.ReadError, False), (httpcore2.ReadTimeout, True)],
+)
+async def test_h2_request_waiting_for_stream_of_failed_connection(failure: type[Exception], limit_known: bool) -> None:
     """
     A request that waits for a free stream on a connection that fails should be sent on a new connection.
     After a timeout it should fail as well. Otherwise, the waiting requests time out one after another.
@@ -591,9 +594,15 @@ async def test_h2_request_waiting_for_stream_of_failed_connection(failure: type[
 
     class Stream(SteppedHTTP2Stream):
         async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+            nonlocal limit_known
             if connected == 1:
                 await anyio.wait_all_tasks_blocked()
-                raise failure()
+                if not limit_known:
+                    raise failure()
+                limit_known = False
+                return hyperframe.frame.SettingsFrame(
+                    settings={hyperframe.frame.SettingsFrame.MAX_CONCURRENT_STREAMS: 1}
+                ).serialize()
             return await super().read(max_bytes, timeout)
 
     class Backend(httpcore2.AsyncMockBackend):
@@ -841,6 +850,43 @@ async def test_h2_read_timeout_while_another_request_reads() -> None:
                 assert buffer == []
                 assert not conn.is_available() and not conn.is_closed()
                 task_group.cancel_scope.cancel()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("anyio_backend", ["asyncio"])  # On trio, the tests do not use the real clock.
+async def test_h2_read_timeout_after_another_request_stops_reading() -> None:
+    """
+    A request that waited while another one read has only the rest of its time when it reads itself.
+    """
+    timeouts: list[float | None] = []
+
+    class SilentStream(SlowReadStream):
+        async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+            timeouts.append(timeout)
+            with anyio.move_on_after(timeout):
+                await anyio.sleep_forever()
+            raise httpcore2.ReadTimeout()
+
+    async with httpcore2.AsyncHTTP2Connection(
+        httpcore2.Origin(b"https", b"example.com", 443), SilentStream([])
+    ) as conn:
+
+        async def wait_for_stream(timeout: float) -> None:
+            with pytest.raises(httpcore2.PoolTimeout):
+                await conn.request("GET", "https://example.com/", extensions={"timeout": {"pool": timeout}})
+
+        async def body() -> AsyncIterator[bytes]:
+            for timeout in (0.1, 0.05):
+                task_group.start_soon(wait_for_stream, timeout)
+                await anyio.wait_all_tasks_blocked()
+            yield b"data"
+
+        async with anyio.create_task_group() as task_group:
+            with pytest.raises(httpcore2.ReadTimeout):
+                await conn.request(
+                    "POST", "https://example.com/", content=body(), extensions={"timeout": {"read": 0.2}}
+                )
+    assert timeouts[-1] is not None and timeouts[-1] < 0.15
 
 
 @pytest.mark.anyio

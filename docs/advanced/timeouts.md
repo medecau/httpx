@@ -61,6 +61,8 @@ a connection from the connection pool. If HTTPX is unable to acquire a connectio
 within this time frame, a `PoolTimeout` exception is raised. A related
 configuration here is the maximum number of allowable connections in the
 connection pool, which is configured by the `limits` argument.
+Over HTTP/2, the requests to one host share a connection. The timeout then also limits
+how long a request waits when the server does not allow any more of them at once.
 
 You can configure the timeout behavior for any of these values...
 

@@ -1,3 +1,4 @@
+from collections.abc import AsyncIterator
 from typing import Any
 
 import h2.errors
@@ -331,7 +332,7 @@ class AsyncSlowServerStream(httpcore2.AsyncMockStream):
 
     async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
         while len(self._buffer) == 1 and self.headers_frames_received < 2:
-            await concurrency.sleep(0)
+            await concurrency.sleep(0)  # pragma: no cover
         await concurrency.sleep(0)
         return await super().read(max_bytes, timeout)
 
@@ -389,6 +390,14 @@ async def test_http2_connection_with_concurrent_uploads() -> None:
             nursery.start_soon(upload)
 
 
+def h2_response(stream_id: int) -> bytes:
+    return hyperframe.frame.HeadersFrame(
+        stream_id=stream_id,
+        data=hpack.Encoder().encode([(b":status", b"200")]),
+        flags=["END_HEADERS", "END_STREAM"],
+    ).serialize()
+
+
 class AsyncOneAnswerStream(AsyncSlowServerStream):
     """
     Answers the last of three requests, and the other two only after the client has delivered that answer.
@@ -398,7 +407,7 @@ class AsyncOneAnswerStream(AsyncSlowServerStream):
 
     async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
         while len(self._buffer) == 2 and self.headers_frames_received < 4:
-            await concurrency.sleep(0)
+            await concurrency.sleep(0)  # pragma: no cover
         if len(self._buffer) == 2:
             await concurrency.sleep(0.05)  # By now, all requests wait.
         attempts = 0
@@ -415,15 +424,8 @@ async def test_http2_answer_is_not_held_back() -> None:
     An answer that has arrived is delivered at once, even if other requests have waited longer for theirs.
     """
 
-    def answer(stream_id: int) -> bytes:
-        return hyperframe.frame.HeadersFrame(
-            stream_id=stream_id,
-            data=hpack.Encoder().encode([(b":status", b"200")]),
-            flags=["END_HEADERS", "END_STREAM"],
-        ).serialize()
-
     settings = hyperframe.frame.SettingsFrame().serialize()
-    stream = AsyncOneAnswerStream([settings + answer(1), answer(7), answer(3) + answer(5)])
+    stream = AsyncOneAnswerStream([settings + h2_response(1), h2_response(7), h2_response(3) + h2_response(5)])
     origin = httpcore2.Origin(b"https", b"example.com", 443)
     async with httpcore2.AsyncHTTP2Connection(origin=origin, stream=stream) as conn:
         await conn.request("GET", "https://example.com/")
@@ -438,6 +440,71 @@ async def test_http2_answer_is_not_held_back() -> None:
                 nursery.start_soon(fetch)
 
     assert stream.headers_frames_received == 4
+
+
+@pytest.mark.anyio
+async def test_http2_upload_that_depends_on_another_request() -> None:
+    """
+    Only one stream is allowed until the server's limit is known. The body of the first request may wait for a
+    second one, so the second one has to read the limit itself.
+    """
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    settings = hyperframe.frame.SettingsFrame().serialize()
+    # The settings may arrive in pieces.
+    stream = httpcore2.AsyncMockStream([settings[:5], settings[5:], h2_response(3), h2_response(1)])
+    async with httpcore2.AsyncHTTP2Connection(origin=origin, stream=stream) as conn:
+
+        async def body() -> AsyncIterator[bytes]:
+            response = await conn.request("GET", "https://example.com/", extensions={"timeout": {"pool": 1, "read": 1}})
+            yield str(response.status).encode()
+
+        response = await conn.request("POST", "https://example.com/", content=body())
+        assert response.status == 200
+
+
+@pytest.mark.anyio
+async def test_http2_pool_timeout_before_the_stream_limit_is_known() -> None:
+    """
+    A request that gives up waiting for a stream does not fail the request that has one.
+    """
+
+    class SilentStream(httpcore2.AsyncMockStream):
+        async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+            if not buffer:
+                raise httpcore2.ReadTimeout()
+            return await super().read(max_bytes, timeout)
+
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    buffer: list[bytes] = []
+    async with httpcore2.AsyncHTTP2Connection(origin=origin, stream=SilentStream(buffer)) as conn:
+
+        async def body() -> AsyncIterator[bytes]:
+            with pytest.raises(httpcore2.PoolTimeout):
+                await conn.request("GET", "https://example.com/", extensions={"timeout": {"pool": 0.01}})
+            buffer.extend([hyperframe.frame.SettingsFrame().serialize(), h2_response(1)])
+            yield b"data"
+
+        response = await conn.request("POST", "https://example.com/", content=body())
+        assert response.status == 200
+        assert conn.is_available()
+
+
+@pytest.mark.anyio
+async def test_http2_pool_timeout_at_the_stream_limit() -> None:
+    """
+    A request does not wait longer than its pool timeout for a stream. A free stream does not need any time.
+    """
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    settings = hyperframe.frame.SettingsFrame(
+        settings={hyperframe.frame.SettingsFrame.MAX_CONCURRENT_STREAMS: 1}
+    ).serialize()
+    stream = httpcore2.AsyncMockStream([settings, h2_response(1), h2_response(3)])
+    async with httpcore2.AsyncHTTP2Connection(origin=origin, stream=stream) as conn:
+        async with conn.stream("GET", "https://example.com/"):
+            with pytest.raises(httpcore2.PoolTimeout):
+                await conn.request("GET", "https://example.com/", extensions={"timeout": {"pool": 0.01}})
+        response = await conn.request("GET", "https://example.com/", extensions={"timeout": {"pool": 0}})
+        assert response.status == 200
 
 
 @pytest.mark.anyio

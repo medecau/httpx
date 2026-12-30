@@ -185,14 +185,21 @@ class AsyncSemaphore:
         elif self._backend == "asyncio":
             self._anyio_semaphore = anyio.Semaphore(initial_value=self._bound, max_value=self._bound, fast_acquire=True)
 
-    async def acquire(self) -> None:
+    async def acquire(self, timeout: float | None = None) -> None:
         if not self._backend:
             self.setup()
 
         if self._backend == "trio":
-            await self._trio_semaphore.acquire()
+            trio_exc_map: ExceptionMapping = {trio.TooSlowError: PoolTimeout}
+            timeout_or_inf = float("inf") if timeout is None else timeout
+            with map_exceptions(trio_exc_map):
+                with trio.fail_after(timeout_or_inf):
+                    await self._trio_semaphore.acquire()
         elif self._backend == "asyncio":
-            await self._anyio_semaphore.acquire()
+            anyio_exc_map: ExceptionMapping = {TimeoutError: PoolTimeout}
+            with map_exceptions(anyio_exc_map):
+                with anyio.fail_after(timeout):
+                    await self._anyio_semaphore.acquire()
 
     def acquire_if_available(self) -> bool:
         """
@@ -334,8 +341,9 @@ class Semaphore:
     def __init__(self, bound: int) -> None:
         self._semaphore = threading.Semaphore(value=bound)
 
-    def acquire(self) -> None:
-        self._semaphore.acquire()
+    def acquire(self, timeout: float | None = None) -> None:
+        if not self._semaphore.acquire(timeout=timeout):
+            raise PoolTimeout()
 
     def acquire_if_available(self) -> bool:
         return self._semaphore.acquire(blocking=False)

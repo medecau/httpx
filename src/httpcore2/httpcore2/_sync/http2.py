@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import enum
 import logging
+import math
 import re
 import time
 import types
@@ -42,6 +43,10 @@ ILLEGAL_HEADER_VALUE_REGEX = re.compile(rb"[\0\r\n\v\f]")
 
 def has_body_headers(request: Request) -> bool:
     return any(k.lower() == b"content-length" or k.lower() == b"transfer-encoding" for k, _v in request.headers)
+
+
+def time_left(deadline: float) -> float | None:
+    return None if deadline == math.inf else max(deadline - time.monotonic(), 0)
 
 
 class HTTPConnectionState(enum.IntEnum):
@@ -118,6 +123,7 @@ class HTTP2Connection(ConnectionInterface):
         # Held for each use of `_h2_state`, which is not thread-safe. Never do I/O while holding it.
         self._h2_lock = ThreadLock()
         self._sent_connection_init = False
+        self._settings_received = False
         self._used_all_stream_ids = False
         self._connection_error = False
 
@@ -186,9 +192,14 @@ class HTTP2Connection(ConnectionInterface):
                     for _ in range(local_settings_max_streams - self._max_streams):
                         self._max_streams_semaphore.acquire()
 
+        # The pool's own timeout ended when it assigned this connection, but the wait goes on here.
+        pool_timeout = request.extensions.get("timeout", {}).get("pool")
+        deadline = math.inf if pool_timeout is None else time.monotonic() + pool_timeout
+
         # A queued request may receive a permit just before the limit drops.
         while True:
-            self._max_streams_semaphore.acquire()
+            if not self._max_streams_semaphore.acquire_if_available():
+                self._wait_for_stream_permit(request, deadline)
             with ShieldCancellation():
                 with self._state_lock:
                     if not self._max_streams_deficit:
@@ -196,12 +207,8 @@ class HTTP2Connection(ConnectionInterface):
                     self._max_streams_deficit -= 1
 
         if not self.is_available():
-            # The connection failed while this request waited. Nothing of it was sent, so it can use another
-            # connection, except after a timeout: the waiting requests would go through it again, one by one.
             self._max_streams_semaphore.release()
-            self._request_count -= 1
-            failure = self._read_exception or self._write_exception
-            raise failure if isinstance(failure, TimeoutException) else ConnectionNotAvailable()
+            raise self._failure_before_request()
 
         headers_exc: Exception | None = None
         try:
@@ -294,6 +301,33 @@ class HTTP2Connection(ConnectionInterface):
         self._h2_state.initiate_connection()
         self._h2_state.increment_flow_control_window(2**24)
         self._write_outgoing_data(request)
+
+    def _wait_for_stream_permit(self, request: Request, deadline: float) -> None:
+        """
+        Wait until the server allows another stream, and raise `PoolTimeout` at the deadline.
+
+        Only one stream is allowed until the server's limit is known. The request that has it may be busy sending, and
+        its body may even wait for this request, so this one has to read the limit itself if nobody else does.
+        """
+        try:
+            self._wait_for_data(
+                request, lambda: self._settings_received or not self.is_available(), permit_deadline=deadline
+            )
+        except Exception as exc:
+            if isinstance(exc, PoolTimeout) or self.is_available():
+                raise
+        if not self.is_available():
+            raise self._failure_before_request()
+        self._max_streams_semaphore.acquire(time_left(deadline))
+
+    def _failure_before_request(self) -> Exception:
+        """
+        The connection failed while a request waited. Nothing of it was sent, so it can use another connection, except
+        after a timeout: the waiting requests would go through it again, one by one.
+        """
+        self._request_count -= 1
+        failure = self._read_exception or self._write_exception
+        return failure if isinstance(failure, TimeoutException) else ConnectionNotAvailable()
 
     # Sending the request...
 
@@ -430,14 +464,25 @@ class HTTP2Connection(ConnectionInterface):
             raise RemoteProtocolError(event)
         return event
 
-    def _wait_for_data(self, request: Request, ready: Callable[[], bool], stream_id: int | None = None) -> None:
+    def _wait_for_data(
+        self,
+        request: Request,
+        ready: Callable[[], bool],
+        stream_id: int | None = None,
+        permit_deadline: float | None = None,
+    ) -> None:
         """
         Wait until data from the network makes `ready()` true.
 
         Requests do not queue for their turn to read. The answer to one of them may arrive while it is in the queue,
         and it would get it only after all requests in front of it had received something too.
+
+        A request that still waits for a stream passes a deadline. It gets a `PoolTimeout`, which does not affect the
+        requests that have one.
         """
-        timeout = request.extensions.get("timeout", {}).get("read")
+        read_timeout = request.extensions.get("timeout", {}).get("read")
+        read_count = -1
+        deadline = math.inf
         while True:
             with self._h2_lock:
                 if ready():
@@ -447,11 +492,15 @@ class HTTP2Connection(ConnectionInterface):
                     self._reading = True
                 else:
                     self._waiting[turn] = stream_id
-                read_count = self._read_count
+                if self._read_count != read_count:
+                    # Data for any request starts the time again.
+                    read_count = self._read_count
+                    deadline = math.inf if read_timeout is None else time.monotonic() + read_timeout
+            timeout = time_left(deadline if permit_deadline is None else min(deadline, permit_deadline))
 
             if turn is None:
                 try:
-                    self._receive_events(request, stream_id)
+                    self._receive_events(request, timeout, stream_id, has_stream=permit_deadline is None)
                     self._read_count += 1
                 finally:
                     with self._h2_lock:
@@ -471,8 +520,9 @@ class HTTP2Connection(ConnectionInterface):
                         self._wake_waiting()
                 if not isinstance(exc, PoolTimeout):
                     raise
-                # Data for any request starts the time again, as it does for the request that reads.
                 if self._read_count == read_count:
+                    if permit_deadline is not None:
+                        raise
                     # The request that reads may have more time, but no new ones should join it on this connection.
                     self._connection_error = True
                     raise ReadTimeout("The server sent nothing on a shared connection") from None
@@ -490,7 +540,9 @@ class HTTP2Connection(ConnectionInterface):
                 del self._waiting[turn]
                 turn.set()
 
-    def _receive_events(self, request: Request, stream_id: int | None = None) -> None:
+    def _receive_events(
+        self, request: Request, timeout: float | None, stream_id: int | None = None, has_stream: bool = True
+    ) -> None:
         """
         Read some data from the network and dispatch the resulting events.
         """
@@ -501,7 +553,7 @@ class HTTP2Connection(ConnectionInterface):
                 raise ConnectionNotAvailable()
             raise RemoteProtocolError(self._connection_terminated)
 
-        events = self._read_incoming_data(request)
+        events = self._read_incoming_data(timeout, has_stream)
         for event in events:
             if isinstance(event, h2.events.RemoteSettingsChanged):
                 with Trace("receive_remote_settings", logger, request) as trace:
@@ -621,10 +673,7 @@ class HTTP2Connection(ConnectionInterface):
 
     # Wrappers around network read/write operations...
 
-    def _read_incoming_data(self, request: Request) -> list[h2.events.Event]:
-        timeouts = request.extensions.get("timeout", {})
-        timeout = timeouts.get("read", None)
-
+    def _read_incoming_data(self, timeout: float | None, has_stream: bool) -> list[h2.events.Event]:
         if self._read_exception is not None:
             raise self._read_exception  # pragma: no cover
 
@@ -633,6 +682,10 @@ class HTTP2Connection(ConnectionInterface):
             if data == b"":
                 raise RemoteProtocolError("Server disconnected")
         except Exception as exc:
+            if not has_stream and isinstance(exc, ReadTimeout):
+                # The requests that have a stream may have more time.
+                raise PoolTimeout(exc) from exc
+
             # If we get a network error we should:
             #
             # 1. Save the exception and just raise it immediately on any future reads.
@@ -653,6 +706,7 @@ class HTTP2Connection(ConnectionInterface):
                 for event in events:
                     if isinstance(event, h2.events.RemoteSettingsChanged):
                         self._receive_remote_settings_change(event)
+                        self._settings_received = True
 
         return events
 
