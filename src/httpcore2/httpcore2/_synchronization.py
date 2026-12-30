@@ -272,55 +272,10 @@ class AsyncShieldCancellation:
 # Our thread-based synchronization primitives...
 
 
-class Lock:
-    """
-    This is a standard lock.
-
-    In the sync case `Lock` provides thread locking.
-    In the async case `AsyncLock` provides async locking.
-    """
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-
-    def __enter__(self) -> Self:
-        self._lock.acquire()
-        return self
-
-    def __exit__(
-        self,
-        exc_type: type[BaseException] | None = None,
-        exc_value: BaseException | None = None,
-        traceback: types.TracebackType | None = None,
-    ) -> None:
-        self._lock.release()
-
-    def locked(self) -> bool:
-        return self._lock.locked()
-
-
-class ThreadLock:
-    """
-    This is a threading-only lock for no-I/O contexts.
-
-    In the sync case `ThreadLock` provides thread locking.
-    In the async case `AsyncThreadLock` is a no-op.
-    """
-
-    def __init__(self) -> None:
-        self._lock = threading.RLock()
-
-    def __enter__(self) -> Self:
-        self._lock.acquire()
-        return self
-
-    def __exit__(
-        self,
-        exc_type: type[BaseException] | None = None,
-        exc_value: BaseException | None = None,
-        traceback: types.TracebackType | None = None,
-    ) -> None:
-        self._lock.release()
+# The sync versions of `AsyncLock` and `AsyncThreadLock`. A wrapper class would slow down each `with` block, and an
+# exception from a signal handler, as for Ctrl+C, could leave the lock locked. (On Python 3.14 it can do so anyway.)
+Lock = threading.Lock
+ThreadLock = threading.RLock
 
 
 class Event:
