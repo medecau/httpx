@@ -342,8 +342,12 @@ class HTTP2Connection(ConnectionInterface):
             self._wait_for_data(
                 request, lambda: self._settings_received or not self.is_available(), permit_deadline=deadline
             )
-        except Exception as exc:
-            if isinstance(exc, PoolTimeout) or self.is_available():
+        except PoolTimeout as exc:
+            if deadline == math.inf:
+                raise ReadTimeout(str(exc)) from exc
+            raise
+        except Exception:
+            if self.is_available():
                 raise
         if not self.is_available():
             raise self._failure_before_request()

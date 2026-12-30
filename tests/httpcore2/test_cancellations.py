@@ -1171,6 +1171,46 @@ async def test_h2_refused_request_does_not_share_its_stream_id() -> None:
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("timeout, error", [("pool", httpcore2.PoolTimeout), ("read", httpcore2.ReadTimeout)])
+async def test_h2_request_waiting_for_a_silent_server(timeout: str, error: type[Exception]) -> None:
+    """
+    A request that waits for a stream has its pool timeout, and without one the read timeout.
+    """
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+    stream = PushStream([hyperframe.frame.WindowUpdateFrame(stream_id=0, window_increment=1).serialize()])
+    async with httpcore2.AsyncHTTP2Connection(origin, stream) as conn:
+
+        async def body() -> AsyncIterator[bytes]:
+            with pytest.raises(error):
+                await conn.request("GET", "https://example.com/", extensions={"timeout": {timeout: 0.05}})
+            raise ZeroDivisionError
+            yield b""  # pragma: no cover
+
+        with pytest.raises(ZeroDivisionError):
+            await conn.request("POST", "https://example.com/", headers={"content-length": "1"}, content=body())
+
+
+@pytest.mark.anyio
+async def test_h2_trace_callback_of_a_request_waiting_for_a_stream() -> None:
+    """
+    An error in a trace callback is not a reason to try another connection.
+    """
+    origin = httpcore2.Origin(b"https", b"example.com", 443)
+
+    async def trace(name: str, info: dict[str, Any]) -> None:
+        raise ZeroDivisionError
+
+    async def body() -> AsyncIterator[bytes]:
+        await conn.request("GET", "https://example.com/", extensions={"trace": trace})
+        yield b""  # pragma: no cover
+
+    stream = PushStream([hyperframe.frame.SettingsFrame().serialize()])
+    async with httpcore2.AsyncHTTP2Connection(origin, stream) as conn:
+        with pytest.raises(ZeroDivisionError):
+            await conn.request("POST", "https://example.com/", headers={"content-length": "1"}, content=body())
+
+
+@pytest.mark.anyio
 async def test_connection_pool_replaces_unusable_connection_of_a_waiting_request() -> None:
     """
     A connection may fail while its only request waits for a stream. It must not keep its slot of the pool.
